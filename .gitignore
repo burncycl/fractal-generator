@@ -1,0 +1,14 @@
+.claude/compact/
+.claude/memory-compiler/
+.venv/
+.mcp.json
+.mempalace/
+
+# MemPalace per-project files (issue #185)
+mempalace.yaml
+entities.json
+
+# Node / build
+node_modules/
+dist/
+*.log
