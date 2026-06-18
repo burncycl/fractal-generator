@@ -1,10 +1,46 @@
-// Phase 0 placeholder entry point. Replaced in Phase 1 by the real App + WebGL2
-// renderer bootstrap. Exists so `npm run dev`/`npm run build` work end-to-end
-// against the scaffold before any app code lands.
+import { RENDERER_CONTEXT_ATTRS } from './renderer/Renderer.js';
+import { WebGL2Renderer } from './renderer/backends/WebGL2Renderer.js';
+import { App } from './app/App.js';
+import { LocalStoragePresetStore } from './app/adapters/localStoragePresetStore.js';
+import { ExportService } from './renderer/ExportService.js';
+import { RafClock } from './app/adapters/rafClock.js';
 
-const canvas = document.querySelector<HTMLCanvasElement>('#fractal-canvas');
-if (!canvas) {
-  throw new Error('fractal-canvas element not found');
+// ---------------------------------------------------------------------------
+// Composition root — the ONLY getContext('webgl2') call in the entire codebase.
+// See AD-10 and § Inlined contracts → "Bootstrap & single-context ownership".
+// ---------------------------------------------------------------------------
+
+const appRoot = document.querySelector<HTMLDivElement>('#app')!;
+const canvas  = document.querySelector<HTMLCanvasElement>('#fractal-canvas')!;
+
+let gl: WebGL2RenderingContext | null = null;
+try {
+  gl = canvas.getContext('webgl2', RENDERER_CONTEXT_ATTRS);
+} catch {
+  gl = null;
 }
-// eslint-disable-next-line no-console
-console.log('boot: fractal-background-generator scaffold ready');
+
+if (!gl) {
+  // B5 failure path: render #webgl-error into #app, remove canvas, skip App (G6).
+  canvas.remove();
+  const err = document.createElement('div');
+  err.id = 'webgl-error';
+  err.textContent =
+    'This browser or GPU does not support WebGL2, which this app requires. ' +
+    'Try a recent Chrome, Edge, Firefox, or Safari with hardware acceleration enabled.';
+  Object.assign(err.style, {
+    position: 'fixed', inset: '0', display: 'flex',
+    alignItems: 'center', justifyContent: 'center',
+    padding: '32px', textAlign: 'center',
+    color: '#fff', fontSize: '18px', background: '#0a0a0f',
+  } satisfies Partial<CSSStyleDeclaration>);
+  appRoot.appendChild(err);
+} else {
+  const renderer    = new WebGL2Renderer(canvas, gl);
+  const presetStore = new LocalStoragePresetStore();
+  const exporter    = new ExportService(renderer);
+  const clock       = new RafClock();
+
+  const app = new App(canvas, { renderer, presetStore, exporter, clock });
+  await app.init();
+}

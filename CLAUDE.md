@@ -1,0 +1,63 @@
+# CLAUDE.md
+
+Guidance for AI agents working in this repository. See `ARCHITECTURE.md` for how the
+code is structured and `README.md` for how to run it.
+
+## Project
+
+Browser fractal background generator: TypeScript + Vite + raw WebGL2 (no Three.js).
+Multi-pass render pipeline, Zod-validated versioned JSON presets, Tweakpane UI,
+supersampled PNG/WebP export. This is a **greenfield** project — start from the spec and
+the code, not from prior memory of other repos.
+
+The canonical spec lives in `.claude/spec/`. Treat it as the source of truth for
+behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to it.
+
+## Testing & Verification
+
+- After any code change, run the relevant gate and **report pass/fail counts** before
+  declaring done — don't say "done" on an unverified change.
+  - `npm run build` — type-check (`tsc --noEmit`) + production build.
+  - `npm run test:unit` — Vitest unit tests (fast; no browser).
+  - `npm run test:golden` — Playwright golden-image tests (needs Chromium/SwiftShader).
+  - `npm test` — full gate (unit + golden). `make test` is equivalent.
+- Golden-image tests render through the real shaders. When a shader or pipeline change
+  legitimately alters output, **regenerate the golden references** rather than leaving
+  stale ones — a stale golden reads as a passing baseline when it isn't.
+- Prefer writing a failing test for a suspected bug (timing/drag events, shader
+  compilation, capability tiers) before fixing it, so the fix is pinned by a test.
+
+## Common pitfalls in this codebase (verify against these before finishing)
+
+- **Single GL context (AD-10):** `getContext('webgl2')` is called exactly once, in
+  `src/main.ts`. The context is injected into the renderer. Never call `getContext`,
+  touch `gl`, `localStorage`, or `requestAnimationFrame` from the app layer — go through
+  a port (`Renderer` / `PresetStore` / `Exporter` / `Clock`).
+- **Subscribers fire on every change:** Store notifications can fire on every drag
+  mousemove. Don't do expensive work (e.g. rebuilding the Tweakpane panel) in a
+  subscriber unprompted — gate on what actually changed.
+- **Preset vs RuntimeState:** `FractalPreset` is the persisted, serializable image state.
+  `RuntimeState` (drag, preview scale, fps, `simTime`) is **never** serialized. Don't
+  leak runtime fields into presets or vice versa.
+- **Determinism:** randomizer is seeded `mulberry32`; the same seed must always produce
+  the same image. Don't introduce `Math.random()` / `Date.now()` into the render or
+  randomizer paths.
+- **32-bit precision limit:** fragment math is 32-bit float; usable zoom is ~1e5–1e6 and
+  clamped. Don't "fix" zoom past that without the documented deep-zoom upgrade.
+- **vite-plugin-glsl:** shaders are imported as strings; `#include` resolves GLSL under
+  `src/shaders/core/`. Uniform/`#include` ordering matters — declare uniforms before
+  includes that reference them, or shader compilation fails and golden tests time out.
+
+## Spec & Review Workflow
+
+- When resolving spec or review feedback, edit the **canonical document inline** — do not
+  describe the change only, and do not write fixes into a separate sidecar file. After
+  editing, re-read the affected sections to confirm each point actually landed.
+- After committing fixes that an external reviewer will read, **push to `origin`** before
+  requesting re-review, then confirm `git status` is clean and `origin` is up to date. A
+  reviewer reading stale `origin/main` will re-flag already-fixed blockers.
+
+## Git
+
+- Branch off `main` before committing; commit/push only when asked.
+- Don't commit `dist/`, `test-results/`, or Playwright artifacts.

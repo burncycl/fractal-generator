@@ -1,93 +1,124 @@
-# fractal-generator
+# Fractal Background Generator
 
+A browser-based fractal background generator built with TypeScript, Vite, and raw WebGL2 (no Three.js). Renders Mandelbrot and Julia sets with smooth-iteration and distance-estimate coloring, IQ cosine palettes, domain warp, bloom, vignette, deterministic seeded grain, and an explicit multi-pass rendering pipeline — all driven by Tweakpane controls and Zod-validated versioned JSON presets.
 
+## Features
 
-## Getting started
+- **Fractals:** Mandelbrot and Julia (Burning Ship is fully renderable via imported preset; hidden from the MVP UI dropdown)
+- **Coloring:** Smooth-iteration and distance-estimate modes; 11 IQ cosine palettes (`spectral`, `neon`, `aurora`, `fire`, `ice`, `monochrome`, `cyberpunk`, `deep-space`, `pastel`, `high-contrast`, `aurora-fire`)
+- **Effects:** Domain warp, separable Gaussian bloom (multi-pass), grade (contrast / brightness / gamma), vignette, deterministic seeded grain, ACES / Reinhard / no-op tonemapping
+- **Pipeline:** Explicit multi-pass — Fractal → Bloom prefilter → Bloom blur (ping-pong) → Grade → Present (SSAA downsample + sRGB encode)
+- **Animation:** Time-driven warp movement and palette drift, cleanly frozen when disabled
+- **Presets:** Zod-validated versioned JSON (v2); save / load / import / export; seeded randomizer produces reproducible non-degenerate presets
+- **Export:** Offscreen supersampled PNG / WebP up to 4K (capped at GPU `maxTextureSize`); optional sidecar `.json` preset
+- **Capability detection:** WebGL2 availability, float render-target precision tiering (`rgba32f → rgba16f → rgba8`), WebP encode support; graceful messages on unsupported hardware
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Run
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+### Prerequisites
 
-## Add your files
+- **Node.js 20.x or 22.x** and **npm** (`node -v` should report ≥ 20).
+- A **WebGL2-capable browser** (a recent Chrome, Edge, Firefox, or Safari with hardware
+  acceleration enabled). On unsupported browsers the app shows a graceful message instead of a blank page.
+- No global TypeScript install is needed — TypeScript is a project-local dev dependency run via `npm`.
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+### Quick start (development)
 
+```bash
+npm install      # install dependencies (run once)
+npm run dev      # start the Vite dev server
 ```
-cd existing_repo
-git remote add origin http://gitlab01.burn.net/burncycl.net/misc/fractal-generator.git
-git branch -M main
-git push -uf origin main
+
+Then open **http://localhost:5173** in your browser. The app boots to a fullscreen fractal with the
+Tweakpane control panel; edits apply live, and the dev server hot-reloads on source changes.
+
+> **LAN access:** both servers bind `0.0.0.0` by default (configured in `vite.config.ts`), so the dev
+> server (`:5173`) and the production-preview server (`:4173`) are reachable from other devices at
+> `http://<this-machine-IP>:5173`. Find the IP with `hostname -I`; open the port if firewalled
+> (e.g. `sudo ufw allow 5173/tcp`).
+
+### Start the app fully with `make`
+
+A thin `Makefile` wraps the npm scripts (`package.json` stays the single source of truth). To go from a
+**fresh clone to a running app**:
+
+```bash
+make setup       # one-time: npm install + install the Playwright Chromium browser
+make dev         # start the dev server, then open http://localhost:5173
 ```
 
-## Integrate with your tools
+After the one-time `make setup`, day-to-day you only need `make dev`. Run `make help` to list every target.
 
-* [Set up project integrations](http://gitlab01.burn.net/burncycl.net/misc/fractal-generator/-/settings/integrations)
+| Target | What it does |
+| --- | --- |
+| `make setup` | First-run install: dependencies **and** the Playwright Chromium browser (needed for golden tests) |
+| `make dev` | Start the Vite dev server at http://localhost:5173 |
+| `make build` | Type-check (`tsc --noEmit`) + production build to `dist/` |
+| `make preview` | Build, then serve the production bundle locally |
+| `make test` | Full gate: unit tests + golden-image tests |
+| `make test-unit` | Vitest unit tests only |
+| `make test-golden` | Playwright golden-image tests only |
+| `make watch` | Vitest in watch mode |
+| `make clean` | Remove the build output (`dist/`) |
+| `make help` | List all available targets |
 
-## Collaborate with your team
+> `make` is optional — every target just delegates to the npm script of the same name. If you don't have
+> `make` installed, use the equivalent npm commands below.
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+### Production build
 
-## Test and Deploy
+```bash
+npm run build    # type-check (tsc --noEmit) + bundle to dist/
+npm run preview  # serve the built dist/ locally to verify the production bundle
+```
 
-Use the built-in continuous integration in GitLab.
+### npm scripts reference
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+| Command | What it does | `make` equivalent |
+| --- | --- | --- |
+| `npm install` + `npx playwright install chromium` | First-run install (deps + golden-test browser) | `make setup` |
+| `npm run dev` | Start the dev server at http://localhost:5173 | `make dev` |
+| `npm run build` | Type-check and produce the production bundle in `dist/` | `make build` |
+| `npm run preview` | Serve the production build locally | `make preview` |
+| `npm run test` | Full gate: unit tests + golden-image tests | `make test` |
+| `npm run test:unit` | Vitest unit tests only | `make test-unit` |
+| `npm run test:golden` | Playwright golden-image tests only | `make test-golden` |
+| `npm run test:watch` | Vitest in watch mode | `make watch` |
 
-***
+> **Golden-image tests** require Chromium with SwiftShader. `make setup` installs it; otherwise install the
+> browser binaries once with:
+> ```bash
+> npx playwright install chromium
+> ```
 
-# Editing this README
+## Precision limit
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+Fragment-shader math is 32-bit float; usable zoom is approximately 1e5–1e6 and the zoom control is clamped accordingly. Deeper zoom (double-single emulation, perturbation theory) is a documented future upgrade, not implemented.
 
-## Suggestions for a good README
+## Presets
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+Presets are versioned JSON objects (`FractalPreset`, schema version 2). They capture all reproducible image state — fractal parameters, view, color, effects, animation settings, export dimensions, and the random seed — but never UI/session state (`RuntimeState`).
 
-## Name
-Choose a self-explaining name for your project.
+- **Save / Load:** persisted to `localStorage` via the preset panel.
+- **Import / Export:** load a `.json` file from disk or save the current preset as `.json`.
+- **Randomize:** generates a new seeded preset deterministically from `mulberry32(seed)`. The same seed always produces the same image. Both Mandelbrot and Julia types are produced; curated ranges guarantee non-degenerate, visually rich results.
+- **Built-in presets:** three built-ins are shipped, including "Molten Aurora" (uses the `aurora-fire` palette).
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+When exporting an image you can optionally check **"Also save preset (.json)"** to download a sidecar JSON alongside the PNG/WebP. The sidecar round-trips through `loadPreset` identically to a manually exported preset.
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+## Architecture
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+The renderer is behind a `Renderer` interface (defined in `src/renderer/Renderer.ts`) so the concrete backend can be swapped without changing the application layer. The MVP implements **WebGL2** only. All app code depends only on the interface; `App` never sees `gl` directly (AD-10 single-context rule).
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+See **[ARCHITECTURE.md](ARCHITECTURE.md)** for the full layer breakdown (ports/adapters, the multi-pass pipeline, state model, and the determinism/testing strategy).
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+## Roadmap / WebGPU path
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+A WebGPU/WGSL backend (enabling headless batch rendering and a compute-based fractal-flame renderer) is designed-for behind the `Renderer` interface but not yet built. When it lands it will implement the same interface and pass golden-image conformance against the WebGL2 baseline.
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+Planned post-MVP work:
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- **Phase 11:** In-shader layer blending (multiple fractal cores per fragment, normal/screen/overlay modes)
+- **Phase 12:** WebGPU backend (`WebGPURenderer.ts`)
+- **Phase 13:** Headless batch renderer (CI-ready, matched to browser goldens)
+- **Phase 14:** Fractal flame renderer (WebGPU compute, log-density tonemap)
