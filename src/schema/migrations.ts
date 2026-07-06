@@ -44,12 +44,23 @@ export function migrate(raw: unknown): FractalPreset {
       ? (obj['export'] as Record<string, unknown>)
       : {};
 
+  // v2→v3: preserve renderer when present; default to 'shader-fractal'.
+  // Never fabricate a flame block for non-flame presets.
+  const renderer: 'shader-fractal' | 'flame' =
+    obj['renderer'] === 'flame' ? 'flame' : 'shader-fractal';
+  const flameRaw =
+    renderer === 'flame' &&
+    typeof obj['flame'] === 'object' && obj['flame'] !== null
+      ? obj['flame']
+      : undefined;
+
   // Class B — fill missing fields from DEFAULT_PRESET, field-by-field deep merge.
   const merged: FractalPreset = {
     version:  CURRENT_VERSION,
     name:     typeof obj['name']   === 'string' ? obj['name']   : DEFAULT_PRESET.name,
     seed:     typeof obj['seed']   === 'number' ? obj['seed']   : DEFAULT_PRESET.seed,
-    renderer: 'shader-fractal',
+    renderer,
+    ...(flameRaw !== undefined ? { flame: flameRaw as FractalPreset['flame'] } : {}),
     fractal: {
       ...DEFAULT_PRESET.fractal,
       ...fractalRaw,

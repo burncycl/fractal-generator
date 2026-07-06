@@ -1,16 +1,17 @@
 # Fractal Background Generator
 
-A browser-based fractal background generator built with TypeScript, Vite, and raw WebGL2 (no Three.js). Renders Mandelbrot and Julia sets with smooth-iteration and distance-estimate coloring, IQ cosine palettes, domain warp, bloom, vignette, deterministic seeded grain, and an explicit multi-pass rendering pipeline — all driven by Tweakpane controls and Zod-validated versioned JSON presets.
+A browser-based fractal background generator built with TypeScript, Vite, and raw WebGL2 (no Three.js). Renders **escape-time fractals** (Mandelbrot / Julia) and **fractal flames** (Electric Sheep / Apophysis family: IFS chaos game with nonlinear variations, log-density histogram tonemapping) with IQ cosine palettes, domain warp, bloom, vignette, deterministic seeded grain, and an explicit multi-pass rendering pipeline — all driven by Tweakpane controls and Zod-validated versioned JSON presets.
 
 ## Features
 
-- **Fractals:** Mandelbrot and Julia (Burning Ship is fully renderable via imported preset; hidden from the MVP UI dropdown)
-- **Coloring:** Smooth-iteration and distance-estimate modes; 11 IQ cosine palettes (`spectral`, `neon`, `aurora`, `fire`, `ice`, `monochrome`, `cyberpunk`, `deep-space`, `pastel`, `high-contrast`, `aurora-fire`)
+- **Escape-time fractals:** Mandelbrot and Julia (Burning Ship is fully renderable via imported preset; hidden from the MVP UI dropdown)
+- **Fractal flames (flame-v2):** IFS chaos game with 13 nonlinear variations (spherical, swirl, polar, juliascope, handkerchief, disc, eyefish, bubble, and more); flam3-style **adaptive-kernel density estimation** (smooth, grain-free membranes); **absolute log-density tonemap** (white-clipping filament cores, saturated palette midtones); Apophysis-style **auto-framing** (the attractor fills the frame); progressive accumulation across frames (30M-sample default budget). Click **`Generate Flame`** for a one-shot polished, seed-reproducible result. Target quality is pinned by the curated references in `tests/quality-refs/` (see its README).
+- **Coloring:** Smooth-iteration and distance-estimate modes; 11 IQ cosine palettes (`spectral`, `neon`, `aurora`, `fire`, `ice`, `monochrome`, `cyberpunk`, `deep-space`, `pastel`, `high-contrast`, `aurora-fire`). Flames additionally use a **256-entry Apophysis cmap LUT palette** path (a curated, hue-diverse subset of the bundled flam3/Apophysis color maps) for reference-matching color richness; the `Generate Flame` randomizer draws from these.
 - **Effects:** Domain warp, separable Gaussian bloom (multi-pass), grade (contrast / brightness / gamma), vignette, deterministic seeded grain, ACES / Reinhard / no-op tonemapping
-- **Pipeline:** Explicit multi-pass — Fractal → Bloom prefilter → Bloom blur (ping-pong) → Grade → Present (SSAA downsample + sRGB encode)
+- **Pipeline:** Explicit multi-pass — `FractalPass` (or `FlamePass` → `FlameDePass` → `FlameTonemapPass`) → Bloom prefilter → Bloom blur (ping-pong) → Grade → Present (NxN SSAA downsample + sRGB encode)
 - **Animation:** Time-driven warp movement and palette drift, cleanly frozen when disabled
-- **Presets:** Zod-validated versioned JSON (v2); save / load / import / export; seeded randomizer produces reproducible non-degenerate presets
-- **Export:** Offscreen supersampled PNG / WebP up to 4K (capped at GPU `maxTextureSize`); optional sidecar `.json` preset
+- **Presets:** Zod-validated versioned JSON (v3); save / load / import / export; seeded randomizers for both escape-time (`Randomize`) and flame (`Generate Flame`) renderers produce reproducible non-degenerate results
+- **Export:** Offscreen supersampled PNG / WebP up to 4K (capped at GPU `maxTextureSize`); optional sidecar `.json` preset; flame export uses the same `renderToBuffer` path as escape-time (parity)
 - **Capability detection:** WebGL2 availability, float render-target precision tiering (`rgba32f → rgba16f → rgba8`), WebP encode support; graceful messages on unsupported hardware
 
 ## Run
@@ -97,11 +98,12 @@ Fragment-shader math is 32-bit float; usable zoom is approximately 1e5–1e6 and
 
 ## Presets
 
-Presets are versioned JSON objects (`FractalPreset`, schema version 2). They capture all reproducible image state — fractal parameters, view, color, effects, animation settings, export dimensions, and the random seed — but never UI/session state (`RuntimeState`).
+Presets are versioned JSON objects (`FractalPreset`, schema version 3). They capture all reproducible image state — fractal parameters, view, color, effects, animation settings, export dimensions, the random seed, and (for flames) the full genome — but never UI/session state (`RuntimeState`).
 
 - **Save / Load:** persisted to `localStorage` via the preset panel.
 - **Import / Export:** load a `.json` file from disk or save the current preset as `.json`.
-- **Randomize:** generates a new seeded preset deterministically from `mulberry32(seed)`. The same seed always produces the same image. Both Mandelbrot and Julia types are produced; curated ranges guarantee non-degenerate, visually rich results.
+- **Randomize:** generates a new seeded escape-time preset deterministically from `mulberry32(seed)`. The same seed always produces the same image.
+- **Generate Flame:** generates a polished fractal-flame preset using the same seeded `mulberry32` stream and Apophysis-ported heuristics. The same seed always yields the same flame. An anti-degenerate gate (Apophysis `BlowsUp`) rejects collapsed or blown-out orbits before displaying.
 - **Built-in presets:** three built-ins are shipped, including "Molten Aurora" (uses the `aurora-fire` palette).
 
 When exporting an image you can optionally check **"Also save preset (.json)"** to download a sidecar JSON alongside the PNG/WebP. The sidecar round-trips through `loadPreset` identically to a manually exported preset.
@@ -112,13 +114,22 @@ The renderer is behind a `Renderer` interface (defined in `src/renderer/Renderer
 
 See **[ARCHITECTURE.md](ARCHITECTURE.md)** for the full layer breakdown (ports/adapters, the multi-pass pipeline, state model, and the determinism/testing strategy).
 
+## Flame renderer — WebGL2 implementation note
+
+The fractal-flame renderer runs the IFS chaos game **on the CPU** (deterministic `mulberry32`-seeded JS iteration) and uploads sample batches to the GPU for additive accumulation into a float histogram render target (`RT_accum`). This CPU-first approach was chosen deliberately:
+
+- **Determinism:** the JS sample stream is byte-identical on every machine, enabling golden-image tests on SwiftShader.
+- **No cross-GPU float nondeterminism:** a GPU-side chaos game (transform feedback) would require a GPU PRNG whose output varies between drivers, breaking golden tests.
+
+A WebGPU compute backend with atomic histogram accumulation (the original Phase 14 design) remains a future optimization. When it lands it will need its own determinism story before replacing the CPU path in the golden harness.
+
 ## Roadmap / WebGPU path
 
-A WebGPU/WGSL backend (enabling headless batch rendering and a compute-based fractal-flame renderer) is designed-for behind the `Renderer` interface but not yet built. When it lands it will implement the same interface and pass golden-image conformance against the WebGL2 baseline.
+A WebGPU/WGSL backend (enabling headless batch rendering and a faster flame renderer via compute shaders) is designed-for behind the `Renderer` interface but not yet built. When it lands it will implement the same interface and pass golden-image conformance against the WebGL2 baseline.
 
 Planned post-MVP work:
 
 - **Phase 11:** In-shader layer blending (multiple fractal cores per fragment, normal/screen/overlay modes)
 - **Phase 12:** WebGPU backend (`WebGPURenderer.ts`)
 - **Phase 13:** Headless batch renderer (CI-ready, matched to browser goldens)
-- **Phase 14:** Fractal flame renderer (WebGPU compute, log-density tonemap)
+- **Phase 14:** WebGPU compute flame renderer (atomic histogram accumulation, faster than the current CPU iteration path)

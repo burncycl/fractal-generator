@@ -187,7 +187,7 @@ describe('AD-9 purity (no DOM/GL/localStorage references)', () => {
   // If they imported window/document/localStorage/WebGLRenderingContext they
   // would have thrown on import. Reaching here proves node-safety.
   it('schema/preset imports without DOM errors', () => {
-    expect(CURRENT_VERSION).toBe(2);
+    expect(CURRENT_VERSION).toBe(3);
   });
 
   it('schema/migrations imports without DOM errors', () => {
@@ -205,6 +205,142 @@ describe('AD-9 purity (no DOM/GL/localStorage references)', () => {
 
   it('renderer/uniforms imports without DOM errors (AD-9)', () => {
     expect(typeof presetToUniforms).toBe('function');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1 — Flame genome schema (accept valid, reject malformed, v2→v3 migration)
+// ---------------------------------------------------------------------------
+const VALID_FLAME_GENOME = {
+  xforms: [
+    {
+      weight: 0.6, color: 0.0, colorSpeed: 0.5,
+      coefs: [0.5, 0.0, 0.0, 0.5, 0.2, 0.1],
+      variations: [{ name: 'spherical', amount: 1.0 }],
+    },
+    {
+      weight: 0.4, color: 1.0, colorSpeed: 0.5,
+      coefs: [0.5, 0.0, 0.0, 0.5, -0.2, 0.4],
+      variations: [{ name: 'swirl', amount: 1.0 }],
+    },
+  ],
+  palette: 'aurora',
+  brightness: 2.3,
+  gamma: 2.2,
+  gammaThreshold: 0.01,
+  vibrancy: 1.0,
+  sampleBudget: 200000,
+};
+
+const VALID_FLAME_PRESET = {
+  ...DEFAULT_PRESET,
+  version: 3,
+  renderer: 'flame',
+  flame: VALID_FLAME_GENOME,
+};
+
+describe('Phase 1 — FlameGenome schema', () => {
+  it('accepts a valid flame genome', () => {
+    expect(() => PresetSchema.parse(VALID_FLAME_PRESET)).not.toThrow();
+  });
+
+  it("rejects renderer:'flame' with no flame genome (must not fall through to escape-time)", () => {
+    const bad: Record<string, unknown> = { ...VALID_FLAME_PRESET };
+    delete bad['flame'];
+    expect(() => PresetSchema.parse(bad)).toThrow(ZodError);
+    // loadPreset (migrate→parse) must also reject it rather than silently rendering a fractal.
+    expect(() => loadPreset(bad)).toThrow(ZodError);
+  });
+
+  it("accepts renderer:'shader-fractal' with no flame genome", () => {
+    const ok: Record<string, unknown> = { ...VALID_FLAME_PRESET, renderer: 'shader-fractal' };
+    delete ok['flame'];
+    expect(() => PresetSchema.parse(ok)).not.toThrow();
+  });
+
+  it('rejects zero total xform weight', () => {
+    const bad = {
+      ...VALID_FLAME_PRESET,
+      flame: {
+        ...VALID_FLAME_GENOME,
+        xforms: [
+          { ...VALID_FLAME_GENOME.xforms[0], weight: 0 },
+          { ...VALID_FLAME_GENOME.xforms[1], weight: 0 },
+        ],
+      },
+    };
+    expect(() => PresetSchema.parse(bad)).toThrow(ZodError);
+  });
+
+  it('rejects gamma below 1.0', () => {
+    const bad = { ...VALID_FLAME_PRESET, flame: { ...VALID_FLAME_GENOME, gamma: 0.5 } };
+    expect(() => PresetSchema.parse(bad)).toThrow(ZodError);
+  });
+
+  it('rejects gamma above 6.0', () => {
+    const bad = { ...VALID_FLAME_PRESET, flame: { ...VALID_FLAME_GENOME, gamma: 7.0 } };
+    expect(() => PresetSchema.parse(bad)).toThrow(ZodError);
+  });
+
+  it('rejects out-of-range juliascope power', () => {
+    const bad = {
+      ...VALID_FLAME_PRESET,
+      flame: {
+        ...VALID_FLAME_GENOME,
+        xforms: [{
+          ...VALID_FLAME_GENOME.xforms[0],
+          variations: [{ name: 'juliascope', amount: 1.0, params: { power: 10, dist: 1 } }],
+        }, VALID_FLAME_GENOME.xforms[1]],
+      },
+    };
+    expect(() => PresetSchema.parse(bad)).toThrow(ZodError);
+  });
+
+  it('accepts juliascope with valid params', () => {
+    const good = {
+      ...VALID_FLAME_PRESET,
+      flame: {
+        ...VALID_FLAME_GENOME,
+        xforms: [{
+          ...VALID_FLAME_GENOME.xforms[0],
+          variations: [{ name: 'juliascope', amount: 1.0, params: { power: 3, dist: 1 } }],
+        }, VALID_FLAME_GENOME.xforms[1]],
+      },
+    };
+    expect(() => PresetSchema.parse(good)).not.toThrow();
+  });
+
+  it('flame genome round-trips through serialize/loadPreset', () => {
+    const preset = PresetSchema.parse(VALID_FLAME_PRESET);
+    const restored = loadPreset(JSON.parse(serialize(preset)));
+    expect(restored).toEqual(preset);
+  });
+});
+
+describe('Phase 1 — v2→v3 migration', () => {
+  it('v2 preset loads as version 3', () => {
+    const result = loadPreset(loadFixture('v2-shader-fractal.json'));
+    expect(result.version).toBe(3);
+  });
+
+  it('v2 preset keeps renderer = shader-fractal', () => {
+    const result = loadPreset(loadFixture('v2-shader-fractal.json'));
+    expect(result.renderer).toBe('shader-fractal');
+  });
+
+  it('v2 preset has no flame block after migration', () => {
+    const result = loadPreset(loadFixture('v2-shader-fractal.json'));
+    expect(result.flame).toBeUndefined();
+  });
+
+  it('v2 image fields (fractal/view/color/effects) are preserved unchanged', () => {
+    const raw = loadFixture('v2-shader-fractal.json') as Record<string, unknown>;
+    const result = loadPreset(raw);
+    expect(result.fractal.type).toBe((raw['fractal'] as Record<string, unknown>)['type']);
+    expect(result.fractal.iterations).toBe((raw['fractal'] as Record<string, unknown>)['iterations']);
+    expect(result.view.zoom).toBe((raw['view'] as Record<string, unknown>)['zoom']);
+    expect(result.color.palette).toBe((raw['color'] as Record<string, unknown>)['palette']);
+    expect(result.effects.tonemap).toBe((raw['effects'] as Record<string, unknown>)['tonemap']);
   });
 });
 

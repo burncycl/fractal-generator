@@ -7,16 +7,47 @@ import { BloomPrefilterPass } from './passes/BloomPrefilterPass.js';
 import { BloomBlurPass } from './passes/BloomBlurPass.js';
 import { GradePass } from './passes/GradePass.js';
 import { PresentPass } from './passes/PresentPass.js';
+import { FlamePass } from './passes/FlamePass.js';
+import { FlameDePass, deRadiusOf } from './passes/FlameDePass.js';
+import { FlameTonemapPass } from './passes/FlameTonemapPass.js';
+import { createChaosIterator } from '../flame/chaosGame.js';
+import { computeFlameKey } from '../utils/hash.js';
+
+// Batch size (samples/frame) and drag-degradation factor for progressive accumulation.
+// 250k/frame converges a 50M budget in ~3.5s at 60fps; the CPU cost only applies
+// while accumulation is still running.
+const FLAME_BATCH_SIZE  = 250_000;
+const FLAME_DRAG_FACTOR = 0.05;
+// genome.sampleBudget is calibrated for a 1080p-class canvas. The interactive
+// target scales with the actual canvas pixel count so samples-per-pixel — which
+// is what drives DE kernel width (sharpness) and speckle — stays constant across
+// window sizes. Capped at 2× budget to bound CPU time on very large canvases.
+// Interactive-only: renderOffscreen/export uses the genome budget as-is.
+const FLAME_REF_PIXELS  = 1920 * 1080;
+const FLAME_TARGET_MAX  = 2.0;
+// Export batch size: bounds peak memory to ~12 MB of sample data per chunk.
+// A one-shot iterate(sampleBudget) at the 30M default would allocate ~360 MB —
+// a tab-freeze/OOM risk. Batch-concat is byte-identical to one-shot (chaosGame
+// contract), and sequential draws preserve additive-blend order, so exports are
+// pixel-identical to the single-allocation path.
+const FLAME_EXPORT_BATCH = 1_000_000;
 
 // Pipeline — fixed pass order per spec §Pipeline:
 //   FractalPass → BloomPrefilterPass → BloomBlurPass → GradePass → PresentPass
+// When preset.renderer === 'flame' (flame-v2):
+//   FlamePass → FlameDePass → FlameTonemapPass → (same bloom/grade/present)
 // Manages render target lifetimes and recreates them when the effective render size changes.
 export class Pipeline {
-  private readonly _fractalPass: FractalPass;
+  private readonly _fractalPass:  FractalPass;
   private readonly _prefilterPass: BloomPrefilterPass;
-  private readonly _blurPass: BloomBlurPass;
-  private readonly _gradePass: GradePass;
-  private readonly _presentPass: PresentPass;
+  private readonly _blurPass:     BloomBlurPass;
+  private readonly _gradePass:    GradePass;
+  private readonly _presentPass:  PresentPass;
+
+  // Flame passes — null when precision is rgba8 (no float RT support)
+  private readonly _flamePass:    FlamePass    | null;
+  private readonly _dePass:       FlameDePass  | null;
+  private readonly _tonemapPass:  FlameTonemapPass | null;
 
   private readonly _precision: 'rgba32f' | 'rgba16f' | 'rgba8';
   private readonly _filter: 'linear' | 'nearest';
@@ -27,9 +58,19 @@ export class Pipeline {
   private _rtBloomA: RenderTarget | null = null;
   private _rtBloomB: RenderTarget | null = null;
   private _rtGraded: RenderTarget | null = null;
+  // Float histogram accumulator (rgba32f or rgba16f; null for rgba8 or before first frame)
+  private _rtAccum:  RenderTarget | null = null;
+  // Density-estimation output (same precision as RT_accum; tonemap input when DE is on)
+  private _rtAccumDe: RenderTarget | null = null;
 
   private _effectiveW = 0;
   private _effectiveH = 0;
+
+  // Renderer-private flame accumulation state (spec: Layer ownership contract, Phase 6)
+  private _flameIterator: { nextBatch(n: number): Float32Array } | null = null;
+  private _flameAccumCount = 0;
+  // FNV-1a over renderer+seed+flame+view; '' forces reset on first flame frame.
+  private _flameDirtyKey = '';
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -43,6 +84,17 @@ export class Pipeline {
     this._blurPass     = new BloomBlurPass(gl);
     this._gradePass    = new GradePass(gl);
     this._presentPass  = new PresentPass(gl);
+
+    // Flame passes require float render-target support (rgba32f or rgba16f).
+    if (this._precision !== 'rgba8') {
+      this._flamePass   = new FlamePass(gl);
+      this._dePass      = new FlameDePass(gl);
+      this._tonemapPass = new FlameTonemapPass(gl);
+    } else {
+      this._flamePass   = null;
+      this._dePass      = null;
+      this._tonemapPass = null;
+    }
   }
 
   // renderOffscreen() — runs the full pipeline into caller-supplied RTs (used by renderToBuffer).
@@ -68,7 +120,48 @@ export class Pipeline {
       selectedTab: '',
       simTime: preset.export.timeSample,
     };
-    this._fractalPass.render(preset, runtime, scene.width, scene.height, scene);
+
+    if (preset.renderer === 'flame') {
+      if (!preset.flame || !this._flamePass || !this._dePass || !this._tonemapPass) {
+        // Export must fail loudly: a silent black download reads as success
+        // (adversarial-review fix). The interactive render() path keeps the
+        // graceful black-clear; export throws so the UI can surface the error.
+        throw new Error(
+          'Flame export requires float render-target support (rgba32f/rgba16f); ' +
+          'this device only supports rgba8.',
+        );
+      }
+      // Flame path: full-budget iteration streamed in bounded batches into a
+      // temporary accumulator. Same RNG stream as one-shot (batch-concat identity),
+      // same blend order — pixel-identical output with ~30× less peak memory.
+      const genome = preset.flame;
+      const tmpAccum = new RenderTarget(this.gl, scene.width, scene.height, this._precision, 'nearest');
+      const tmpDe    = new RenderTarget(this.gl, scene.width, scene.height, this._precision, 'nearest');
+      try {
+        this._flamePass.clear(tmpAccum);
+        this._flamePass.setView(preset.view.center, preset.view.zoom, preset.view.rotation);
+        const iterator = createChaosIterator(genome, preset.seed);
+        for (let done = 0; done < genome.sampleBudget; ) {
+          const n = Math.min(FLAME_EXPORT_BATCH, genome.sampleBudget - done);
+          const samples = iterator.nextBatch(n);
+          this._flamePass.accumulate(samples, n, genome.palette, tmpAccum);
+          done += n;
+        }
+        const spp = genome.sampleBudget / (scene.width * scene.height);
+        let tonemapSrc = tmpAccum;
+        if (deRadiusOf(genome) > 0) {
+          this._dePass.apply(tmpAccum, genome, tmpDe);
+          tonemapSrc = tmpDe;
+        }
+        this._tonemapPass.tonemap(tonemapSrc, genome, spp, scene);
+      } finally {
+        tmpAccum.dispose();
+        tmpDe.dispose();
+      }
+    } else {
+      this._fractalPass.render(preset, runtime, scene.width, scene.height, scene);
+    }
+
     this._prefilterPass.render(preset, scene, bright);
     this._blurPass.render(bright, bloomA, bloomB);
     this._gradePass.render(preset, scene, bloomB, graded);
@@ -96,8 +189,56 @@ export class Pipeline {
 
     const rt = this._assertRTs();
 
-    // 1. FractalPass → RT_scene
-    this._fractalPass.render(preset, runtime, effectiveW, effectiveH, rt.scene);
+    if (preset.renderer === 'flame') {
+      if (preset.flame && this._flamePass && this._dePass && this._tonemapPass && this._rtAccum) {
+        // ---------- Flame path ----------
+        const genome = preset.flame;
+
+        // Full dirty-key reset: renderer+seed+flame+view change → clear accum, restart iterator.
+        const key = computeFlameKey(preset);
+        if (key !== this._flameDirtyKey) {
+          this._resetFlameAccumulation(preset);
+          this._flameDirtyKey = key;
+        }
+
+        // Accumulate one batch if we haven't yet reached the effective target.
+        // The target scales with canvas pixels (constant samples-per-pixel across
+        // window sizes) — spp is what sets DE kernel width and residual speckle.
+        const resTarget = Math.ceil(genome.sampleBudget * Math.min(
+          FLAME_TARGET_MAX,
+          (effectiveW * effectiveH) / FLAME_REF_PIXELS,
+        ));
+        const effectiveTarget = runtime.isDragging
+          ? Math.ceil(resTarget * FLAME_DRAG_FACTOR)
+          : resTarget;
+
+        if (this._flameAccumCount < effectiveTarget && this._flameIterator) {
+          this._flamePass.setView(preset.view.center, preset.view.zoom, preset.view.rotation);
+          const batch = Math.min(FLAME_BATCH_SIZE, effectiveTarget - this._flameAccumCount);
+          const samples = this._flameIterator.nextBatch(batch);
+          this._flamePass.accumulate(samples, batch, genome.palette, this._rtAccum);
+          this._flameAccumCount += batch;
+        }
+
+        // DE → tonemap → RT_scene. DE is skipped while dragging (its adaptive
+        // kernel is the most expensive pass) — the raw histogram is good enough
+        // for the degraded drag preview.
+        const spp = this._flameAccumCount / (effectiveW * effectiveH);
+        let tonemapSrc = this._rtAccum;
+        if (!runtime.isDragging && deRadiusOf(genome) > 0 && this._rtAccumDe) {
+          this._dePass.apply(this._rtAccum, genome, this._rtAccumDe);
+          tonemapSrc = this._rtAccumDe;
+        }
+        this._tonemapPass.tonemap(tonemapSrc, genome, spp, rt.scene);
+      } else {
+        // Flame requested but unsupported (rgba8, no float RT) — clear to black rather
+        // than silently rendering the escape-time fractal (spec Phase 4 graceful degrade).
+        this._clearScene(rt.scene);
+      }
+    } else {
+      // ---------- Escape-time fractal path (unchanged) ----------
+      this._fractalPass.render(preset, runtime, effectiveW, effectiveH, rt.scene);
+    }
 
     // 2–3. Bloom (skipped while dragging — decision #8; GradePass receives null bloom)
     if (runtime.bloomEnabled) {
@@ -120,8 +261,39 @@ export class Pipeline {
     this._rtBloomA = mk();
     this._rtBloomB = mk();
     this._rtGraded = mk();
+    if (this._flamePass) {
+      // Accumulators always use nearest filter (no filtering of density values).
+      this._rtAccum   = new RenderTarget(this.gl, w, h, this._precision, 'nearest');
+      this._rtAccumDe = new RenderTarget(this.gl, w, h, this._precision, 'nearest');
+    }
+    // RT size change invalidates the current accumulation.
+    this._flameIterator   = null;
+    this._flameAccumCount = 0;
+    this._flameDirtyKey   = '';  // '' forces dirty-key reset on next flame frame
     this._effectiveW = w;
     this._effectiveH = h;
+  }
+
+  // Clear the float accumulator and restart the chaos iterator from scratch.
+  // Called by the dirty-key check in render() — never exposed on the Renderer port.
+  private _resetFlameAccumulation(preset: FractalPreset): void {
+    if (this._rtAccum && this._flamePass) {
+      this._flamePass.clear(this._rtAccum);
+    }
+    this._flameIterator   = preset.flame
+      ? createChaosIterator(preset.flame, preset.seed)
+      : null;
+    this._flameAccumCount = 0;
+  }
+
+  // Clear a scene RT to opaque black — used when a flame preset is active but the
+  // hardware lacks float render targets (rgba8). Avoids rendering the wrong backend.
+  private _clearScene(scene: RenderTarget): void {
+    const { gl } = this;
+    scene.bindAsTarget();
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
   private _assertRTs() {
@@ -143,7 +315,11 @@ export class Pipeline {
     this._rtBloomA?.dispose();
     this._rtBloomB?.dispose();
     this._rtGraded?.dispose();
+    this._rtAccum?.dispose();
+    this._rtAccumDe?.dispose();
     this._rtScene = this._rtBright = this._rtBloomA = this._rtBloomB = this._rtGraded = null;
+    this._rtAccum = null;
+    this._rtAccumDe = null;
   }
 
   dispose(): void {
@@ -153,5 +329,8 @@ export class Pipeline {
     this._blurPass.dispose();
     this._gradePass.dispose();
     this._presentPass.dispose();
+    this._flamePass?.dispose();
+    this._dePass?.dispose();
+    this._tonemapPass?.dispose();
   }
 }

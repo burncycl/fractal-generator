@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "name": "Legacy V2",
+  "seed": 42,
+  "renderer": "shader-fractal",
+  "fractal": { "type": "julia", "iterations": 128, "bailout": 256, "juliaConstant": [-0.7, 0.27] },
+  "view": { "zoom": 1.5, "center": [0.1, 0.0], "rotation": 0 },
+  "color": {
+    "palette": "fire", "mode": "smoothIter",
+    "gradientOffset": 0.2, "gradientScale": 1.0,
+    "contrast": 1.0, "brightness": 1.0, "gamma": 1.0
+  },
+  "effects": {
+    "warp": 0, "warpFreq": 3.0, "glow": 0.5,
+    "bloomThreshold": 0.8, "bloomIntensity": 0.5,
+    "grain": 0, "vignette": 0.25, "tonemap": "aces"
+  },
+  "animation": { "enabled": false, "speed": 0.2, "drift": 0.05 },
+  "quality": { "exportSsaa": 2 },
+  "export": { "width": 1920, "height": 1080, "format": "png", "timeSample": 0 }
+}

@@ -5,6 +5,52 @@ export type PaletteName =
   | 'spectral' | 'neon' | 'aurora' | 'fire' | 'ice' | 'monochrome'
   | 'cyberpunk' | 'deep-space' | 'pastel' | 'high-contrast' | 'aurora-fire';
 
+// Apophysis cmap LUT palettes (flame-only). `cmap-<original-index>`; runtime-validated
+// against the actual curated set in src/flame/cmapPalettes.ts.
+export type CmapName = `cmap-${number}`;
+// A flame genome may use either an IQ-cosine palette or an Apophysis cmap LUT palette.
+export type FlamePaletteName = PaletteName | CmapName;
+
+export type VariationName =
+  | 'linear' | 'sinusoidal' | 'spherical' | 'swirl' | 'horseshoe'
+  | 'polar' | 'disc' | 'hyperbolic' | 'eyefish' | 'bubble'
+  | 'handkerchief' | 'exponential' | 'juliascope';
+
+export type VariationParams = Record<string, number>;
+
+export type VariationEntry = {
+  name: VariationName;
+  amount: number;
+  params?: VariationParams;
+};
+
+export type Xform = {
+  weight: number;
+  color: number;
+  colorSpeed: number;
+  coefs: [number, number, number, number, number, number];
+  post?: [number, number, number, number, number, number];
+  variations: VariationEntry[];
+};
+
+export type FlameGenome = {
+  xforms: Xform[];
+  finalXform?: Xform;
+  palette: FlamePaletteName;
+  brightness: number;
+  gamma: number;
+  gammaThreshold: number;
+  vibrancy: number;
+  sampleBudget: number;
+  symmetry?: number;
+  // Density-estimation filter (flam3 estimator_radius / estimator_curve /
+  // estimator_minimum). Absent → renderer defaults (DE_DEFAULTS in FlameDePass).
+  // deRadius = 0 disables the DE pass entirely.
+  deRadius?: number;
+  deCurve?: number;
+  deMinRadius?: number;
+};
+
 export type FractalConfig = {
   type: FractalType;
   iterations: number;
@@ -30,7 +76,8 @@ export type FractalPreset = {
   version: number;
   name: string;
   seed: number;
-  renderer: 'shader-fractal';
+  renderer: 'shader-fractal' | 'flame';
+  flame?: FlameGenome;
   fractal: FractalConfig;
   view: ViewConfig;
   color: ColorConfig;
@@ -41,7 +88,7 @@ export type FractalPreset = {
 };
 
 export const DEFAULT_PRESET: FractalPreset = {
-  version: 2,
+  version: 3,
   name: 'Default',
   seed: 1,
   renderer: 'shader-fractal',

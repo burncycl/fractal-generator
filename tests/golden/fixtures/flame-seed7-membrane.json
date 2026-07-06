@@ -1,0 +1,188 @@
+{
+  "version": 3,
+  "name": "flame-seed7-membrane",
+  "seed": 7,
+  "renderer": "flame",
+  "fractal": {
+    "type": "mandelbrot",
+    "iterations": 256,
+    "bailout": 256,
+    "juliaConstant": [
+      -0.8,
+      0.156
+    ]
+  },
+  "view": {
+    "zoom": 0.8834463207182106,
+    "center": [
+      -0.5675016530943969,
+      0.08328000955019776
+    ],
+    "rotation": 0
+  },
+  "color": {
+    "palette": "spectral",
+    "mode": "smoothIter",
+    "gradientOffset": 0,
+    "gradientScale": 1,
+    "contrast": 1,
+    "brightness": 1,
+    "gamma": 1
+  },
+  "effects": {
+    "warp": 0,
+    "warpFreq": 3,
+    "glow": 0.3,
+    "bloomThreshold": 0.8,
+    "bloomIntensity": 0.2,
+    "grain": 0,
+    "vignette": 0.25,
+    "tonemap": "aces"
+  },
+  "animation": {
+    "enabled": false,
+    "speed": 0.2,
+    "drift": 0.05
+  },
+  "quality": {
+    "exportSsaa": 2
+  },
+  "export": {
+    "width": 1920,
+    "height": 1080,
+    "format": "png",
+    "timeSample": 0
+  },
+  "flame": {
+    "xforms": [
+      {
+        "weight": 0.2,
+        "color": 0.8488297434523702,
+        "colorSpeed": 0.46619875067844985,
+        "coefs": [
+          -0.801352708085937,
+          -0.15040926327545764,
+          -0.8388847159221768,
+          0.005809197592335287,
+          0.4193420088570568,
+          0.24184617679566145
+        ],
+        "variations": [
+          {
+            "name": "swirl",
+            "amount": 0.19445827440358698
+          },
+          {
+            "name": "spherical",
+            "amount": 0.805541725596413
+          }
+        ]
+      },
+      {
+        "weight": 0.2,
+        "color": 0.4473029407672584,
+        "colorSpeed": 0.3612818380817771,
+        "coefs": [
+          -0.2079006022132908,
+          -0.49385213697503155,
+          -0.7975902454927564,
+          -0.30260852613518696,
+          0.10709570419099713,
+          0.7146663814783096
+        ],
+        "variations": [
+          {
+            "name": "eyefish",
+            "amount": 0.2159423055127263
+          },
+          {
+            "name": "polar",
+            "amount": 0.7840576944872737
+          }
+        ]
+      },
+      {
+        "weight": 0.2,
+        "color": 0.3898715728428215,
+        "colorSpeed": 0.5563944939523935,
+        "coefs": [
+          0.039868672582723336,
+          -0.5691972918152585,
+          -0.06212863698601723,
+          0.08645770166895965,
+          -0.019545389835252173,
+          -0.38936686096712947
+        ],
+        "variations": [
+          {
+            "name": "handkerchief",
+            "amount": 0.14626620570197701
+          },
+          {
+            "name": "disc",
+            "amount": 0.853733794298023
+          }
+        ]
+      },
+      {
+        "weight": 0.2,
+        "color": 0.6752457874827087,
+        "colorSpeed": 0.3205374232493341,
+        "coefs": [
+          0.35000211218575505,
+          -0.9085159233097436,
+          -0.5216231415979564,
+          0.409708548301012,
+          0.6745949026210647,
+          -0.5989925903268158
+        ],
+        "variations": [
+          {
+            "name": "bubble",
+            "amount": 0.9785236748866737
+          },
+          {
+            "name": "linear",
+            "amount": 0.02147632511332631
+          }
+        ]
+      },
+      {
+        "weight": 0.2,
+        "color": 0.11739514674991369,
+        "colorSpeed": 0.4522035830654204,
+        "coefs": [
+          0.8476787314646099,
+          -0.21842729794123888,
+          0.7515714927576482,
+          0.40401227771678816,
+          0.3161146213946504,
+          0.18931230064481497
+        ],
+        "variations": [
+          {
+            "name": "juliascope",
+            "amount": 0.7303245142102242,
+            "params": {
+              "power": 4,
+              "dist": 1
+            }
+          },
+          {
+            "name": "bubble",
+            "amount": 0.26967548578977585
+          }
+        ]
+      }
+    ],
+    "palette": "cmap-330",
+    "brightness": 3.4,
+    "gamma": 2.2,
+    "gammaThreshold": 0.01,
+    "vibrancy": 1,
+    "deRadius": 9,
+    "deCurve": 0.6,
+    "deMinRadius": 1.2,
+    "sampleBudget": 200000
+  }
+}

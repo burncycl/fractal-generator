@@ -18,6 +18,7 @@ import { hashPreset } from '../../src/utils/hash.js';
 import { captureRender, compareToRef } from './harness.js';
 import { DEFAULT_PRESET } from '../../src/app/preset.js';
 import type { FractalPreset } from '../../src/app/preset.js';
+import { randomizeFlamePreset } from '../../src/flame/randomizeFlame.js';
 
 const FIXTURES_DIR = path.join(import.meta.dirname, 'fixtures');
 
@@ -108,6 +109,60 @@ test('Phase 7(c): uTime drives palette drift — different timeSample → differ
   const bytes5 = await captureRender(page, { ...base, export: { ...base.export, timeSample: 5 } });
   const different = Array.from(bytes0).some((b, i) => b !== bytes5[i]);
   expect(different, 'drift>0 with different timeSample must produce different output (uTime drives drift)').toBe(true);
+});
+
+// ---------------------------------------------------------------------------
+// Flame determinism tests (spec Phase 9)
+// ---------------------------------------------------------------------------
+
+// Base flame preset: fixed seed, small sampleBudget for fast golden renders.
+const FLAME_BASE = (() => {
+  const p = randomizeFlamePreset(7);
+  p.flame!.sampleBudget = 200_000;
+  p.name = 'flame-seed7-membrane';
+  return p;
+})();
+
+test('flame: same (genome, seed) renders byte-identically across two calls (G4)', async ({ page }) => {
+  const bytes1 = await captureRender(page, FLAME_BASE);
+  const bytes2 = await captureRender(page, FLAME_BASE);
+  expect(Array.from(bytes1)).toEqual(Array.from(bytes2));
+});
+
+test('flame: different seed produces different render output', async ({ page }) => {
+  const p1 = { ...FLAME_BASE, seed: 7 };
+  // Build a second flame genome from a different seed so the genome is different too.
+  const p2 = (() => { const p = randomizeFlamePreset(13); p.flame!.sampleBudget = 200_000; return p; })();
+  const bytes1 = await captureRender(page, p1);
+  const bytes2 = await captureRender(page, p2);
+  const different = Array.from(bytes1).some((b, i) => b !== bytes2[i]);
+  expect(different, 'Different flame seeds must produce different render output').toBe(true);
+});
+
+test('flame: golden fixture flame-seed7-membrane is byte-stable', async ({ page }) => {
+  const hash     = hashPreset(FLAME_BASE);
+  const pngBytes = await captureRender(page, FLAME_BASE);
+  const { passed, mismatchedFraction } = compareToRef(pngBytes, hash);
+  expect(
+    passed,
+    `Flame golden mismatch (hash=${hash}): ${(mismatchedFraction * 100).toFixed(2)}% pixels differ`,
+  ).toBe(true);
+});
+
+test('flame: golden fixture flame-seed13-lace is byte-stable', async ({ page }) => {
+  const lacePreset = (() => {
+    const p = randomizeFlamePreset(13);
+    p.flame!.sampleBudget = 200_000;
+    p.name = 'flame-seed13-lace';
+    return p;
+  })();
+  const hash     = hashPreset(lacePreset);
+  const pngBytes = await captureRender(page, lacePreset);
+  const { passed, mismatchedFraction } = compareToRef(pngBytes, hash);
+  expect(
+    passed,
+    `Flame golden mismatch (hash=${hash}): ${(mismatchedFraction * 100).toFixed(2)}% pixels differ`,
+  ).toBe(true);
 });
 
 test('Phase 7(c): same preset + same timeSample always byte-identical (renderToBuffer is time-deterministic)', async ({ page }) => {

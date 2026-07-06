@@ -87,10 +87,10 @@ export class App {
 
     // Test-only hook for the golden harness: renders at fixed size and PNG-encodes.
     // Exposed only in dev builds; Playwright runs against `npm run dev` (import.meta.env.DEV = true).
-    if (import.meta.env.DEV) (window as Window & { __renderToPng?: (preset: FractalPreset) => Promise<Uint8Array> }).__renderToPng =
-      async (preset: FractalPreset) => {
+    if (import.meta.env.DEV) {
+      const renderSized = async (preset: FractalPreset, w: number, h: number, ssaa = 1) => {
         const buf = await renderer.renderToBuffer(preset, {
-          width: GOLDEN_W, height: GOLDEN_H, ssaa: 1, format: 'png', timeSample: 0,
+          width: w, height: h, ssaa, format: 'png', timeSample: 0,
         });
         const oc  = new OffscreenCanvas(buf.width, buf.height);
         const ctx = oc.getContext('2d')!;
@@ -100,6 +100,14 @@ export class App {
         const blob = await oc.convertToBlob({ type: 'image/png' });
         return new Uint8Array(await blob.arrayBuffer());
       };
+      const win = window as Window & {
+        __renderToPng?:      (preset: FractalPreset) => Promise<Uint8Array>;
+        __renderToPngSized?: (preset: FractalPreset, w: number, h: number, ssaa?: number) => Promise<Uint8Array>;
+      };
+      win.__renderToPng      = (preset) => renderSized(preset, GOLDEN_W, GOLDEN_H, 1);
+      // Arbitrary-size variant for visual QA scripts (never used by golden tests).
+      win.__renderToPngSized = renderSized;
+    }
 
     // Start the frame loop via the injected Clock.
     this._lastFpsSample = clock.now();

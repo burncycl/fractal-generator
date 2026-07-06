@@ -5,7 +5,7 @@ import type { FractalPreset } from '../app/preset.js';
 
 export const BUILTIN_PRESETS: FractalPreset[] = [
   {
-    version:  2,
+    version:  3,
     name:     'Classic Mandelbrot',
     seed:     1,
     renderer: 'shader-fractal',
@@ -26,7 +26,7 @@ export const BUILTIN_PRESETS: FractalPreset[] = [
     export:    { width: 1920, height: 1080, format: 'png', timeSample: 0 },
   },
   {
-    version:  2,
+    version:  3,
     name:     'Classic Julia',
     seed:     2,
     renderer: 'shader-fractal',
@@ -47,7 +47,7 @@ export const BUILTIN_PRESETS: FractalPreset[] = [
     export:    { width: 1920, height: 1080, format: 'png', timeSample: 0 },
   },
   {
-    version:  2,
+    version:  3,
     name:     'Molten Aurora',
     seed:     3,
     renderer: 'shader-fractal',

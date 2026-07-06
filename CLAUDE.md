@@ -47,6 +47,18 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
 - **vite-plugin-glsl:** shaders are imported as strings; `#include` resolves GLSL under
   `src/shaders/core/`. Uniform/`#include` ordering matters — declare uniforms before
   includes that reference them, or shader compilation fails and golden tests time out.
+- **Flame chaos game is CPU-seeded — never move it to a GPU PRNG.** The IFS chaos game
+  runs on the CPU (`src/flame/chaosGame.ts`) seeded by `preset.seed` via `mulberry32`.
+  This is a hard requirement for golden-image determinism: GPU PRNGs produce different
+  output across drivers and devices, which would make the flame golden refs
+  non-reproducible. If you want GPU-side iteration for performance (transform feedback /
+  WebGPU compute), keep the CPU path as the golden baseline and add the GPU path only as
+  a non-golden fast-preview mode — do not replace the CPU path in the harness.
+- **Flame accumulation state is renderer-private.** `RT_accum`, `RT_accumDE`,
+  `_flameIterator`, `_flameAccumCount`, and `_flameDirtyKey` live inside `Pipeline` only.
+  The `Renderer` interface and `RuntimeState` are unchanged — do not add port methods or
+  runtime fields for flame progress, reset, or sample counts. Reset is driven by the
+  FNV-1a dirty-key check inside `Pipeline.render()` each frame.
 
 ## Spec & Review Workflow
 

@@ -7,6 +7,7 @@ import { loadPreset, serialize } from '../schema/migrations.js';
 import { buildFilename } from '../utils/download.js';
 import { triggerDownload } from '../app/adapters/fileDownload.js';
 import { randomizePreset } from '../randomizer/ranges.js';
+import { randomizeFlamePreset } from '../flame/randomizeFlame.js';
 
 // Save/Load/Import/Export preset panel + image export controls.
 // Calls PresetStore/Exporter/file adapters — never touches localStorage or gl directly (AD-9).
@@ -252,10 +253,18 @@ export function initPresetPanel(
     display: 'flex', gap: '6px', zIndex: '100',
   } satisfies Partial<CSSStyleDeclaration>);
 
+  // Flame needs float render targets (rgba32f/rgba16f). On rgba8-only hardware the
+  // renderer clears flame scenes to black instead of rendering the wrong backend, so
+  // any flame preset (loaded, imported, or generated) gets an explicit explanation.
+  const flameAvailable = caps.colorTargetPrecision !== 'rgba8';
+
   // Swap the whole preset AND re-init runtime.previewMaxIterations from it, so a
   // freshly loaded/randomized preset's iteration count is the drag-cap baseline
   // (consistent with the Reset button). previewSsaa is left untouched (B3).
   const applyPreset = (preset: FractalPreset): void => {
+    if (preset.renderer === 'flame' && !flameAvailable) {
+      showMsg('This device lacks float render-target support (rgba8 only); flame presets cannot be rendered.');
+    }
     const runtime = store.get().runtime;
     store.set({
       preset,
@@ -307,11 +316,27 @@ export function initPresetPanel(
     applyPreset(randomized);
   });
 
+  const btnGenerateFlame = makeBtn('Generate Flame', () => {
+    if (!flameAvailable) {
+      showMsg('Flame rendering needs float render targets (rgba16f/rgba32f); this device supports rgba8 only.');
+      return;
+    }
+    const newSeed = (Math.random() * 0x100000000) >>> 0;
+    applyPreset(randomizeFlamePreset(newSeed));
+  });
+  if (!flameAvailable) {
+    btnGenerateFlame.disabled = true;
+    btnGenerateFlame.style.opacity = '0.5';
+    btnGenerateFlame.style.cursor = 'not-allowed';
+    btnGenerateFlame.title = 'Unavailable: device lacks float render-target support (rgba8 only)';
+  }
+
   presetRow.appendChild(btnSave);
   presetRow.appendChild(btnLoad);
   presetRow.appendChild(btnImport);
   presetRow.appendChild(btnExportPreset);
   presetRow.appendChild(btnRandomize);
+  presetRow.appendChild(btnGenerateFlame);
 
   document.body.appendChild(exportRow);
   document.body.appendChild(presetRow);

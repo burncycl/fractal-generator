@@ -55,8 +55,9 @@ The single bootstrap point and the **only** place that calls `getContext('webgl2
 Two disjoint state objects live in the `Store`:
 
 - **`FractalPreset`** — everything reproducible about an image: fractal params, view,
-  color, effects, animation settings, export dimensions, random seed. **Serializable**;
-  this is what gets saved, loaded, imported, and exported (schema version 2).
+  color, effects, animation settings, export dimensions, random seed, and (for flames)
+  the full `flame` genome. **Serializable**; this is what gets saved, loaded, imported,
+  and exported (schema version 3).
 - **`RuntimeState`** — session/UI state: `isDragging`, preview scale/SSAA/iterations,
   bloom-enabled, panel open, selected tab, `fps`, `simTime`. **Never serialized**
   (decisions **G3/G4**). The animation clock `simTime` is *held* (not reset) when
@@ -84,8 +85,8 @@ depends only on that interface.
 | --- | --- |
 | `Renderer.ts` | The `Renderer` interface, capability/export/buffer types, and `RENDERER_CONTEXT_ATTRS`. |
 | `backends/WebGL2Renderer.ts` | The MVP backend. Context injected at construction (AD-10). Owns the `Pipeline`, canvas sizing, and `renderToBuffer` (offscreen export readback). |
-| `Pipeline.ts` | The multi-pass orchestrator. Owns render-target lifetimes; reallocates them when the effective render size changes. |
-| `passes/` | One class per pass: `FractalPass`, `BloomPrefilterPass`, `BloomBlurPass`, `GradePass`, `PresentPass`. |
+| `Pipeline.ts` | The multi-pass orchestrator. Owns render-target lifetimes (`RT_scene`, `RT_bright`, `RT_bloomA/B`, `RT_graded`, `RT_accum`, `RT_accumDE`); reallocates them when the effective render size changes. Also owns the flame chaos iterator and dirty-key reset logic — renderer-private, not on the `Renderer` port. |
+| `passes/` | One class per pass: `FractalPass`, `BloomPrefilterPass`, `BloomBlurPass`, `GradePass`, `PresentPass`; plus flame passes: `FlamePass`, `FlameDePass`, `FlameTonemapPass`. |
 | `RenderTarget.ts` | FBO + texture wrapper; precision/filter selection helpers. |
 | `capabilities.ts` | Probes `maxTextureSize`, float render-target precision tier, float-linear filtering, WebP encode. |
 | `ExportService.ts` | `Exporter` adapter: validates size limits, calls `renderToBuffer`, encodes the buffer to a PNG/WebP `Blob`. |
@@ -93,20 +94,46 @@ depends only on that interface.
 
 ### Render pipeline (fixed pass order)
 
+The scene source is selected by `preset.renderer`:
+
 ```
-  FractalPass ──▶ BloomPrefilterPass ──▶ BloomBlurPass ──▶ GradePass ──▶ PresentPass
-   (RT_scene)        (RT_bright)        (ping-pong A/B)    (RT_graded)    (canvas/output)
+  preset.renderer === 'shader-fractal':
+    FractalPass ──────────────────────────────────────────────────────────────────────┐
+     (RT_scene)                                                                       │
+                                                                                      ▼
+  preset.renderer === 'flame' (flame-v2):                                   BloomPrefilterPass ──▶ BloomBlurPass ──▶ GradePass ──▶ PresentPass
+    FlamePass ──▶ FlameDePass ──▶ FlameTonemapPass ──────────────────────▶  (RT_bright)       (ping-pong A/B)    (RT_graded)    (canvas/output)
+   (RT_accum)    (RT_accumDE)     (histogram + spp → RT_scene)
 ```
 
 - **FractalPass** renders the fractal into `RT_scene` (Mandelbrot/Julia/Burning Ship core
   via `#include`d GLSL; smooth-iteration or distance-estimate coloring; IQ cosine
-  palettes; domain warp).
+  palettes; domain warp). Active when `preset.renderer === 'shader-fractal'`.
+- **FlamePass** (`renderer === 'flame'`): uploads CPU-generated `(x, y, colorIndex)` sample
+  batches as `gl.POINTS` with additive blending into `RT_accum` (float histogram,
+  `rgba32f` / `rgba16f`). The CPU chaos game is seeded by `preset.seed` via `mulberry32`
+  — deterministic, byte-identical across machines.
+- **FlameDePass** (flame-v2) applies flam3-style adaptive-kernel **density estimation**
+  to the raw histogram (`RT_accum` → `RT_accumDE`): per-pixel Epanechnikov kernel with
+  radius `deRadius / d^deCurve` clamped to `[deMinRadius, deRadius]` — wide smoothing
+  where the histogram is sparse (kills speckle), pass-through where it has converged
+  (preserves filament detail). Skipped while dragging and when `deRadius = 0`.
+- **FlameTonemapPass** (flame-v2) maps the histogram to linear RGB in `RT_scene` with
+  flam3's **absolute** log-density scale `k1·log(1 + d·k2)` where `k2 = 1/samplesPerPixel`
+  — *not* normalised to the global max density (that flame-v1 approach guaranteed a dim,
+  never-clipping image). Dense cores clip to white; `vibrancy = 1` applies gamma to
+  luminance only so palette saturation survives into the highlights.
+- **Progressive accumulation:** `Pipeline` keeps `RT_accum` alive across frames,
+  accumulating batches until `preset.flame.sampleBudget` is reached. An FNV-1a
+  `_flameDirtyKey` (over `renderer + seed + flame + view`) triggers a silent reset
+  when the preset changes — no new `Renderer`-port methods or `RuntimeState` fields.
 - **Bloom** (prefilter → separable Gaussian blur, ping-pong between A and B) is
   **skipped entirely while dragging**; `GradePass` then receives a null bloom input.
 - **GradePass** composites scene + bloom and applies contrast/brightness/gamma, vignette,
   tonemap (ACES/Reinhard/none), and deterministic seeded grain.
-- **PresentPass** downsamples the supersampled buffer (SSAA), encodes sRGB, and writes to
-  the canvas (interactive) or an `rgba8` output target (export).
+- **PresentPass** downsamples the supersampled buffer (**explicit NxN box-average**, not
+  hardware bilinear), encodes sRGB, and writes to the canvas (interactive) or an `rgba8`
+  output target (export).
 
 The same `Pipeline` serves two entry points: `render()` for interactive frames (honors
 preview/drag degradation) and `renderOffscreen()` for export (ignores all preview state —
@@ -135,16 +162,21 @@ GLSL is imported as strings through `vite-plugin-glsl`. Top-level fragment shade
 (`fractal.frag`, `bloom.frag`, `grade.frag`, `present.frag`) and the shared
 `fullscreen.vert` `#include` reusable modules from `core/` (`mandelbrot`, `julia`,
 `burningShip`, `complex`, `escape`, `coloring`, `warp`) and `palettes.glsl`. Palette data
-is mirrored in `palettes.ts` so TypeScript and GLSL stay in sync.
+is mirrored in `palettes.ts` so TypeScript and GLSL stay in sync. The flame path adds a
+**256-entry LUT palette** route: `FlamePass` bakes either an IQ-cosine palette or an
+Apophysis cmap palette (`src/flame/cmapPalettes.ts`) into a 256×1 RGB texture sampled by
+`flameAccum.frag`, so both palette families share one sampler (spec Open Question #3).
 
 > Ordering caveat: a uniform must be declared before any `#include` that references it,
 > or compilation fails and golden-image tests time out.
 
 ## Presets & schema — `src/schema/`, `src/presets/`
 
-- `schema/preset.ts` — Zod schema for `FractalPreset`, `CURRENT_VERSION = 2`. Validates
-  on load; rejects malformed presets. Encodes invariants like bailout ≥ 256 (**G1/AD-7**).
-- `schema/migrations.ts` — version upgrade path for older presets.
+- `schema/preset.ts` — Zod schema for `FractalPreset`, `CURRENT_VERSION = 3`. Validates
+  on load; rejects malformed presets. Encodes invariants like bailout ≥ 256 (**G1/AD-7**)
+  and requires a `flame` genome whenever `renderer === 'flame'`.
+- `schema/migrations.ts` — version upgrade path for older presets (incl. v2→v3, which
+  sets `renderer:'shader-fractal'` when absent and never fabricates a flame block).
 - `presets/builtins.ts` — shipped built-in presets (e.g. "Molten Aurora").
 - `randomizer/` — `seededRandom.ts` (`mulberry32`) + `ranges.ts` (curated parameter
   ranges). Deterministic: the same seed always yields the same non-degenerate image.

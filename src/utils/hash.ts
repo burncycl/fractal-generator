@@ -19,3 +19,17 @@ function fnv1a32(str: string): number {
 export function hashPreset(preset: FractalPreset): string {
   return fnv1a32(canonicalJSON(preset)).toString(16).padStart(8, '0');
 }
+
+// computeFlameKey — FNV-1a dirty key over the flame-relevant preset fields
+// (renderer, seed, flame genome, view).  Changes to color/effects/animation/export
+// do NOT change the key and therefore do NOT reset accumulation.
+// Excludes undefined flame block to keep the key stable when renderer='shader-fractal'.
+export function computeFlameKey(preset: FractalPreset): string {
+  const relevant: Record<string, unknown> = {
+    renderer: preset.renderer,
+    seed:     preset.seed,
+    view:     preset.view,
+  };
+  if (preset.flame !== undefined) relevant['flame'] = preset.flame;
+  return fnv1a32(canonicalJSON(relevant)).toString(16).padStart(8, '0');
+}
