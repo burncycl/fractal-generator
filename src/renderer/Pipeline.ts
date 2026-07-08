@@ -21,16 +21,28 @@ const FLAME_DRAG_FACTOR = 0.05;
 // genome.sampleBudget is calibrated for a 1080p-class canvas. The interactive
 // target scales with the actual canvas pixel count so samples-per-pixel — which
 // is what drives DE kernel width (sharpness) and speckle — stays constant across
-// window sizes. Capped at 2× budget to bound CPU time on very large canvases.
-// Interactive-only: renderOffscreen/export uses the genome budget as-is.
+// window sizes. Capped at 4× budget: a devicePixelRatio-2 1080p canvas is 4×
+// the reference pixel count, and the old 2× cap silently halved spp there —
+// the direct cause of the residual speckle/blob look (paste-nexus 871–873).
 const FLAME_REF_PIXELS  = 1920 * 1080;
-const FLAME_TARGET_MAX  = 2.0;
+const FLAME_TARGET_MAX  = 4.0;
+// After the target is reached the accumulator keeps refining in small batches
+// up to REFINE_FACTOR × target. The tonemap normalises by spp and the DE kernel
+// shrinks as density rises, so the image sharpens progressively toward the
+// flam3/Apophysis reference quality (hundreds of spp) instead of freezing at
+// ~24 spp. Bounded so an idle tab does not burn CPU forever.
+const FLAME_REFINE_FACTOR = 8;
 // Export batch size: bounds peak memory to ~12 MB of sample data per chunk.
 // A one-shot iterate(sampleBudget) at the 30M default would allocate ~360 MB —
 // a tab-freeze/OOM risk. Batch-concat is byte-identical to one-shot (chaosGame
 // contract), and sequential draws preserve additive-blend order, so exports are
 // pixel-identical to the single-allocation path.
 const FLAME_EXPORT_BATCH = 1_000_000;
+// Export budget scales with output pixels (floored at 1× so ≤1080p renders —
+// including the 400×300 goldens — are byte-identical to the unscaled path).
+// Without this a 4K export got ~6 spp: *less* quality than the live view.
+// Capped at 8× to bound export wall-clock on 4K+SSAA outputs.
+const FLAME_EXPORT_MAX  = 8.0;
 
 // Pipeline — fixed pass order per spec §Pipeline:
 //   FractalPass → BloomPrefilterPass → BloomBlurPass → GradePass → PresentPass
@@ -135,19 +147,25 @@ export class Pipeline {
       // temporary accumulator. Same RNG stream as one-shot (batch-concat identity),
       // same blend order — pixel-identical output with ~30× less peak memory.
       const genome = preset.flame;
+      // Res-scaled budget: constant spp at any export size (floor 1× keeps
+      // ≤1080p renders — and the goldens — byte-identical to the legacy path).
+      const exportBudget = Math.ceil(genome.sampleBudget * Math.min(
+        FLAME_EXPORT_MAX,
+        Math.max(1, (scene.width * scene.height) / FLAME_REF_PIXELS),
+      ));
       const tmpAccum = new RenderTarget(this.gl, scene.width, scene.height, this._precision, 'nearest');
       const tmpDe    = new RenderTarget(this.gl, scene.width, scene.height, this._precision, 'nearest');
       try {
         this._flamePass.clear(tmpAccum);
         this._flamePass.setView(preset.view.center, preset.view.zoom, preset.view.rotation);
         const iterator = createChaosIterator(genome, preset.seed);
-        for (let done = 0; done < genome.sampleBudget; ) {
-          const n = Math.min(FLAME_EXPORT_BATCH, genome.sampleBudget - done);
+        for (let done = 0; done < exportBudget; ) {
+          const n = Math.min(FLAME_EXPORT_BATCH, exportBudget - done);
           const samples = iterator.nextBatch(n);
           this._flamePass.accumulate(samples, n, genome.palette, tmpAccum);
           done += n;
         }
-        const spp = genome.sampleBudget / (scene.width * scene.height);
+        const spp = exportBudget / (scene.width * scene.height);
         let tonemapSrc = tmpAccum;
         if (deRadiusOf(genome) > 0) {
           this._dePass.apply(tmpAccum, genome, tmpDe);
@@ -204,17 +222,29 @@ export class Pipeline {
         // Accumulate one batch if we haven't yet reached the effective target.
         // The target scales with canvas pixels (constant samples-per-pixel across
         // window sizes) — spp is what sets DE kernel width and residual speckle.
-        const resTarget = Math.ceil(genome.sampleBudget * Math.min(
+        const resFactor = Math.min(
           FLAME_TARGET_MAX,
           (effectiveW * effectiveH) / FLAME_REF_PIXELS,
-        ));
+        );
+        const resTarget = Math.ceil(genome.sampleBudget * resFactor);
+        // Idle frames refine past the target (progressively crisper DE); drag
+        // frames keep the cheap low-density preview.
         const effectiveTarget = runtime.isDragging
           ? Math.ceil(resTarget * FLAME_DRAG_FACTOR)
-          : resTarget;
+          : resTarget * FLAME_REFINE_FACTOR;
 
         if (this._flameAccumCount < effectiveTarget && this._flameIterator) {
           this._flamePass.setView(preset.view.center, preset.view.zoom, preset.view.rotation);
-          const batch = Math.min(FLAME_BATCH_SIZE, effectiveTarget - this._flameAccumCount);
+          // Below the target: batch scales with resolution so convergence
+          // wall-clock matches a 1080p canvas (fps dips briefly instead of
+          // convergence taking 4× longer on a DPR-2 display). Past the target:
+          // small fixed batches so idle refinement never costs frame budget.
+          // Batch size is a pure function of resolution — batch-concat identity
+          // keeps the accumulated image independent of the split points.
+          const base = this._flameAccumCount < resTarget
+            ? Math.ceil(FLAME_BATCH_SIZE * Math.max(1, resFactor))
+            : FLAME_BATCH_SIZE;
+          const batch = Math.min(base, effectiveTarget - this._flameAccumCount);
           const samples = this._flameIterator.nextBatch(batch);
           this._flamePass.accumulate(samples, batch, genome.palette, this._rtAccum);
           this._flameAccumCount += batch;
