@@ -1,5 +1,4 @@
-.claude/compact/
-.claude/memory-compiler/
+.claude/
 .venv/
 .mcp.json
 .mempalace/
