@@ -12,14 +12,22 @@
 //   foam   — membranes pierced by round/elliptic apertures      (aperture, apparition, devilfish, jet-stream)
 //   veil   — a few smooth nonlinear folds over a spiral         (cipher, reprise, colourwheel, alien-receiver)
 //
+// and, from the larger reference set (297 artworks):
+//
+//   rosette — a motif repeated round a centre on a spiral flow   (pinwheels, starbursts, woven rings)
+//   nebula  — overlapping contractions with a wisp of a fold     (cloud, smoke, fire)
+//   aurora  — a straight flow fed by soft line seeds             (curtains and shafts of light)
+//   shell   — a stepped flow copying one soft petal              (nautilus spirals, fans of leaves)
+//
 // Each style is a small parameterised builder. A seed picks a style, builds a
 // handful of candidates, scores each one on a coarse image-space probe
 // (flameAnalysis.composeView), keeps the best, then frames and exposes it.
 //
 // Determinism contract:
 //   • One mulberry32(seed) stream drives every structural choice, in a fixed
-//     order: style → palette → view rotation → candidates (each builder draws a
-//     fixed sequence for a given branch).
+//     order: style (exactly one draw, whatever `opts` restricts it to) →
+//     palette → view rotation → candidates (each builder draws a fixed sequence
+//     for a given branch).
 //   • Probes run the real chaos game (chaosGame.iterate) with seeds derived
 //     from `seed` — they never touch the structural stream, so adding or
 //     resizing a probe cannot change which genome a seed produces.
@@ -28,8 +36,8 @@
 import { mulberry32 } from '../randomizer/seededRandom.js';
 import { iterate } from './chaosGame.js';
 import { composeView, autoExposure } from './flameAnalysis.js';
-import type { Composition, FlameView } from './flameAnalysis.js';
-import { GRADIENT_NAMES } from './gradientPalettes.js';
+import type { Composition, CompositionScorer, FlameView } from './flameAnalysis.js';
+import { GRADIENT_NAMES, getGradientBytes } from './gradientPalettes.js';
 import type {
   FlameGenome, FractalPreset, FlamePaletteName, VariationEntry, Xform,
 } from '../app/preset.js';
@@ -39,12 +47,35 @@ type Rng    = () => number;
 type Affine = [number, number, number, number, number, number];
 type Mat2   = [number, number, number, number];   // [a, b, d, e] — row-major 2×2
 
-export const FLAME_STYLES = ['silk', 'fan', 'plume', 'foam', 'veil'] as const;
+export const FLAME_STYLES = [
+  'silk', 'fan', 'plume', 'foam', 'veil',
+  // flame styles added with the 297-artwork reference set (ids are appended, never reordered)
+  'rosette', 'nebula', 'aurora', 'shell',
+] as const;
 export type FlameStyle = typeof FLAME_STYLES[number];
 
-// Relative odds of each style for a random seed.
+// User-facing names. `label` is what the style menu shows and what a generated
+// preset is named after; `hint` is the one-line description beside it.
+export const FLAME_STYLE_INFO: Record<FlameStyle, { label: string; hint: string }> = {
+  silk:    { label: 'Silk',    hint: 'Bundles of fine hairline strands sweeping along a spiral' },
+  fan:     { label: 'Fan',     hint: 'Evenly stepped rays fanning out around a hub' },
+  plume:   { label: 'Plume',   hint: 'Feathers and ribbons: broad blades tapering into a curl' },
+  foam:    { label: 'Aperture', hint: 'Glowing membranes and rings around dark openings' },
+  veil:    { label: 'Veil',    hint: 'Translucent folded sheets with bright creases' },
+  rosette: { label: 'Rosette', hint: 'A motif repeated around a centre: pinwheels, starbursts and woven rings' },
+  nebula:  { label: 'Nebula',  hint: 'Wall-to-wall cloud: smoke, fire and cosmic dust' },
+  aurora:  { label: 'Aurora',  hint: 'Curtains and shafts of light converging on a point' },
+  shell:   { label: 'Shell',   hint: 'Overlapping petals winding into a spiral' },
+};
+
+// Relative odds of each style for a random seed ("Any").
+// Every style is in this pool; a restricted draw (`opts.styles`) renormalises
+// the same weights over the allowed subset.
+// Kept within 2× of one another: a plain Generate should show every family.
+// A style that is not good enough for this pool does not ship at all.
 const STYLE_WEIGHTS: Record<FlameStyle, number> = {
-  silk: 0.27, fan: 0.06, plume: 0.20, foam: 0.20, veil: 0.27,
+  silk: 0.14, fan: 0.08, plume: 0.13, foam: 0.10, veil: 0.14,
+  rosette: 0.11, nebula: 0.10, aurora: 0.10, shell: 0.10,
 };
 
 // Candidates built per seed (best composition wins) and the score below which a
@@ -52,6 +83,9 @@ const STYLE_WEIGHTS: Record<FlameStyle, number> = {
 // generator moves on to the next style rather than settling.
 const CANDIDATES = 7;
 const MIN_SCORE  = 0.22;
+// Styles whose builder misses more often get more tries per seed. (Their
+// genomes are a handful of xforms, so a candidate costs little.)
+const STYLE_CANDIDATES: Partial<Record<FlameStyle, number>> = { foam: 14 };
 
 // Probe sizes (chaos-game samples). The composition probe is run per candidate;
 // the exposure probe once, on the winner.
@@ -68,9 +102,15 @@ const SAMPLE_BUDGET = 50_000_000;
 // density is placed at display level EXPOSE_TARGET.
 const STYLE_GAMMA: Record<FlameStyle, number> = {
   silk: 2.6, fan: 2.6, plume: 2.8, foam: 3.2, veil: 3.0,
+  rosette: 3.0, nebula: 3.4, aurora: 2.8, shell: 3.2,
 };
 const EXPOSE_TARGET = 1.0;
 const EXPOSE_PCT    = 0.95;
+// A style made of broad, smooth light has no dense lines to carry the image:
+// exposed at the 95th percentile its sheets sit low on the palette and the
+// frame reads as a dim wash. Exposing a lower percentile lets the cores of the
+// shafts reach full colour and bloom toward white (highlightPower).
+const STYLE_EXPOSE_PCT: Partial<Record<FlameStyle, number>> = { aurora: 0.72 };
 
 const RENDER_DEFAULTS = {
   gammaThreshold: 0.01,
@@ -586,9 +626,317 @@ function buildVeil(rng: Rng): Draft {
   return { xforms, finalXform: buildLens(rng, 0.2) };
 }
 
+// rosette — a spiral flow about the origin fed by a small motif of
+// seeds that is repeated at every 1/n turn. A pure spiral (no shear, no squash)
+// commutes with rotation, so only the *seeds* need copying — the flow xforms are
+// shared — and the invariant measure is exactly n-fold symmetric with every arm
+// coloured alike. Often a mirror-image twin layer (counter-rotating flow,
+// reflected seeds, kept apart by xaos) is added: the two sets of arms cross
+// into a guilloche. A centred, rotation-symmetric lens may turn the figure
+// inside out. Two shortcuts that do NOT give symmetry: one rotation xform (the
+// set is symmetric but copy k gets weight p^k — one bright arm, the rest
+// fading) and `genome.symmetry` (it recolours each sector by its index).
+const ROSETTE_MAX_XFORMS = 96;
+
+function buildRosette(rng: Rng): Draft {
+  const win    = colorWindow(rng);
+  const order  = pick(rng, [3, 4, 5, 5, 6, 6, 7, 8, 8, 10, 12] as const);
+  const twin   = rng() < 0.55;
+  const sector = 2 * Math.PI / order;
+  // The spiral is set by its pitch — turns per e-fold of radius — not by the
+  // step angle: at a fixed angle a slower contraction winds the arms into a
+  // gramophone record. A near-zero pitch gives straight rays: a starburst.
+  const scale = range(rng, 0.978, 0.995);
+  const pitch = rng() < 0.15 ? range(rng, 0, 0.02) : range(rng, 0.06, 0.45);
+  const flow: FlowSpec = {
+    theta:  sign(rng) * pitch * 2 * Math.PI * -Math.log(scale),
+    scale,
+    shear:  0,
+    squash: 1,
+  };
+  const wFlow = range(rng, 0.975, 0.993);
+
+  // The motif: a few seeds inside one sector. Points draw hairlines, slivers
+  // draw blades (see the flow note above).
+  // Blades only, or blades with hairlines between them. (Never hairlines alone:
+  // a rosette has room for only a few per sector, and a few hairlines are a
+  // dim, empty frame.)
+  const bladesP = pick(rng, [0.5, 0.5, 0.5, 1, 1] as const);
+  const wanted  = bladesP === 1 ? 2 + pickIdx(rng, 4) : 5 + pickIdx(rng, 7);
+  // Every seed is copied `order` times per layer; keep the genome under
+  // ROSETTE_MAX_XFORMS (preset size, xaos rows and the chaos game's xform scan
+  // all grow with it).
+  const nLayers = twin ? 2 : 1;
+  const room    = Math.floor((ROSETTE_MAX_XFORMS - nLayers * FLOW_POWERS.length) / (nLayers * order));
+  const count   = Math.max(1, Math.min(wanted, room));
+  const a0      = range(rng, 0, 2 * Math.PI);
+  const motif: Array<{ at: [number, number]; l: Mat2; color: number; w: number; speed: number }> = [];
+  for (let j = 0; j < count; j++) {
+    const at    = polarPt(range(rng, 0.55, 1.25), a0 + sector * rng());
+    const blade = rng() < bladesP;
+    const len   = blade ? range(rng, 0.03, 0.13) : (rng() < 0.5 ? 0 : range(rng, 0.0006, 0.004));
+    const thick = blade ? range(rng, 0.04, 0.3) : 1;
+    motif.push({
+      at,
+      l: mul2(rotScale(range(rng, 0, 2 * Math.PI), len, len * thick), rotScale(-range(rng, 0, Math.PI), 1, 1)),
+      color: win.at(count === 1 ? 0.3 : 0.75 * j / (count - 1)),
+      w:     range(rng, 0.5, 1.5) * (blade ? 1.6 : 1),
+      speed: range(rng, 0.85, 1),
+    });
+  }
+  const wTotal = motif.reduce((sum, m) => sum + m.w, 0);
+
+  const layers: Layer[] = [];
+  for (let g = 0; g < nLayers; g++) {
+    const mirrored = g === 1;
+    const f: FlowSpec = mirrored ? { ...flow, theta: -flow.theta } : flow;
+    const flows = flowXforms(f, [0, 0], FLOW_POWERS, flowWeight(wFlow, 1), win.at(1),
+      Math.min(0.08, 2.2 * (1 - wFlow)));
+    const seeds: Xform[] = [];
+    for (let k = 0; k < order; k++) {
+      const rot = rotScale(sector * k, 1, 1);
+      const sym: Mat2 = mirrored ? mul2(rot, [1, 0, 0, -1]) : rot;
+      for (const m of motif) {
+        const l  = mul2(sym, m.l);
+        const at: [number, number] = [sym[0] * m.at[0] + sym[1] * m.at[1], sym[2] * m.at[0] + sym[3] * m.at[1]];
+        seeds.push(xform(m.w / (wTotal * order * nLayers), m.color, m.speed,
+          affineAbout(l, [0, 0], at), LINEAR));
+      }
+    }
+    layers.push({ flows, seeds });
+  }
+
+  // A lens centred on the origin whose variation commutes with rotation keeps
+  // the symmetry. Inversion sends the arms outward, off the frame edges.
+  const lens = pickWeighted(rng, [
+    [null, 0.4], ['spherical', 0.25], ['swirl', 0.15], ['bubble', 0.1], ['eyefish', 0.1],
+  ] as const);
+  const draft: Draft = { xforms: assembleLayers(layers) };
+  if (lens) {
+    const sc = range(rng, 0.7, 1.4);
+    draft.finalXform = xform(1, 0, 0, affineAbout(rotScale(0, sc, sc), [0, 0], [0, 0]), [{ name: lens, amount: 1 }]);
+  }
+  return draft;
+}
+
+// nebula — three to five overlapping contractions, each mostly linear with a
+// small wisp of a smooth variation. Their similarity dimension is ≥ 2, so the
+// attractor fills the plane with fractal density variation: cloud, not line.
+// Mottled colour (moderate colorSpeed) gives the hot and cold regions.
+const WISP_VARS: ReadonlyArray<readonly [VarMaker, number]> = [
+  // Deliberately no inversions or spirals (spherical, spiral, handkerchief, polar):
+  // even a small share of those draws rings and loops — a veil, not a cloud.
+  [mk('swirl'), 2.5], [mk('sinusoidal'), 3], [mk('horseshoe'), 1.5],
+  [mk('bent'), 1], [mk('heart'), 1.5],
+  [(rng) => ({ name: 'curl', amount: 1, params: { c1: range(rng, -0.9, 0.9), c2: range(rng, -0.5, 0.5) } }), 3],
+  [(rng) => ({
+    name: 'waves2', amount: 1,
+    params: {
+      freqx: range(rng, 1.5, 5), scalex: range(rng, 0.1, 0.45),
+      freqy: range(rng, 1.5, 5), scaley: range(rng, 0.1, 0.45),
+    },
+  }), 4],
+];
+
+function buildNebula(rng: Rng): Draft {
+  const win = colorWindow(rng);
+  const n   = 3 + pickIdx(rng, 3);
+  const xforms: Xform[] = [];
+  for (let i = 0; i < n; i++) {
+    const s    = range(rng, 0.56, 0.9);
+    const wisp = pickWeighted(rng, WISP_VARS)(rng);
+    const amt  = range(rng, 0.08, 0.38);
+    xforms.push(xform(
+      range(rng, 0.6, 1.4), win.at(i / (n - 1)), range(rng, 0.25, 0.6),
+      affineAbout(rotScale(range(rng, 0, 2 * Math.PI), s, s * range(rng, 0.7, 1)), [0, 0],
+        polarPt(range(rng, 0.1, 0.9), range(rng, 0, 2 * Math.PI))),
+      [{ name: 'linear', amount: 1 - amt }, { ...wisp, amount: amt }],
+    ));
+  }
+  return { xforms };
+}
+
+// A cloud is judged on filling the frame with varied density; it has no drawn
+// lines, so the default score's coherence and hairline-detail terms would
+// reject every one of them.
+const nebulaScore: CompositionScorer = (m) => {
+  const covTerm    = Math.min(1, m.coverage / 0.85);
+  const concTerm   = m.concentration > 0.3 ? Math.max(0, 1 - (m.concentration - 0.3) / 0.4) : 1;
+  const structTerm = Math.min(1, m.structure / 0.45);
+  const frameTerm  = Math.min(1, m.inFrame / 0.5);
+  const balance    = 0.5 + 0.5 * Math.min(1, m.balance / 0.6);
+  const detailTerm = 0.5 + 0.5 * Math.min(1, m.detail / 0.5);
+  return covTerm * covTerm * concTerm * (0.3 + 0.7 * structTerm) * frameTerm * balance * detailTerm;
+};
+
+// aurora — a continuous, nearly straight flow fed by soft *line* seeds lying
+// across it. A line under a continuous flow is a sheet (see the flow note
+// above), so each seed becomes a curtain of light that narrows to the flow's
+// hub. The line is a gaussian blur stretched by its post-affine — brightest in
+// the middle, fading to nothing at both ends — so a curtain has no hard side
+// edges (a collapse seed of the same shape gives cut-paper triangles). Point
+// buds strung along each line draw the bright rays inside the curtains.
+function buildAurora(rng: Rng): Draft {
+  const win     = colorWindow(rng);
+  const nLayers = rng() < 0.45 ? 2 : 1;
+  const layers: Layer[] = [];
+
+  for (let g = 0; g < nLayers; g++) {
+    const hub = layerHub(rng, g);
+    const flow: FlowSpec = {
+      theta:  sign(rng) * range(rng, 0, 0.012),
+      scale:  range(rng, 0.976, 0.992),
+      shear:  range(rng, -0.4, 0.4),
+      squash: range(rng, 0.55, 1.0),
+    };
+    const wFlow = range(rng, 0.975, 0.992);
+    const share = range(rng, 0.6, 1.4) / nLayers;
+    const c0 = g / nLayers;
+    const c1 = (g + 1) / nLayers;
+    const flows = flowXforms(flow, hub, FLOW_POWERS, flowWeight(wFlow, 1), win.at(c1),
+      Math.min(0.08, 2.2 * (1 - wFlow)));
+
+    // Several *narrow* curtains with dark between them: one wide curtain is a
+    // flat, low-contrast wash.
+    const curtains  = 3 + pickIdx(rng, 4);
+    const baseAngle = range(rng, 0, 2 * Math.PI);
+    const arc       = range(rng, 0.8, 2.3);
+    const rayShare  = range(rng, 0.3, 0.55);
+    const perLine   = 2 + pickIdx(rng, 5);          // rays per curtain
+    const seeds: Xform[] = [];
+    for (let i = 0; i < curtains; i++) {
+      const u      = curtains === 1 ? 0.5 : i / (curtains - 1);
+      const angle  = baseAngle + arc * (u - 0.5) + range(rng, -0.1, 0.1);
+      const at: [number, number] = [
+        hub[0] + range(rng, 0.85, 1.3) * Math.cos(angle),
+        hub[1] + range(rng, 0.85, 1.3) * Math.sin(angle),
+      ];
+      const along  = range(rng, 0.07, 0.32);        // gaussian σ ≈ 0.58 × this
+      // Thick enough that a curtain *begins* softly: a thin line starts its sheet
+      // on a ruler-straight edge.
+      const across = Math.min(along * 0.8, range(rng, 0.05, 0.22));
+      // Across the flow: tangential, give or take.
+      const phi   = angle + Math.PI / 2 + range(rng, -0.5, 0.5);
+      const color = win.at(c0 + (c1 - c0) * u * 0.8);
+      seeds.push(xform(share * (1 - rayShare) * range(rng, 0.6, 1.4) / curtains,
+        color, range(rng, 0.8, 1), [0, 0, 0, 0, 0, 0], [{ name: 'gaussian_blur', amount: 1 }],
+        affineAbout(rotScale(phi, along, across), [0, 0], at)));
+      for (let q = 0; q < perLine; q++) {
+        const t = (rng() * 2 - 1) * along * 0.9;
+        seeds.push(bud(rng, share * rayShare * range(rng, 0.4, 1.6) / (curtains * perLine),
+          win.at(c0 + (c1 - c0) * rng()),
+          [at[0] + Math.cos(phi) * t, at[1] + Math.sin(phi) * t], 0, 1));
+      }
+    }
+    layers.push({ flows, seeds });
+  }
+  return { xforms: assembleLayers(layers), finalXform: buildLens(rng, 0.2) };
+}
+
+// shell — a *stepped* flow with a large turn per step, fed by a soft petal: a
+// blurred disc (it ignores its input, so the petal is clean rather than a
+// miniature of the whole figure) stretched and placed by its post-affine. The
+// flow copies the petal round a logarithmic spiral, each copy smaller than the
+// last: a nautilus, a pinwheel, a fan of overlapping translucent leaves.
+function buildShell(rng: Rng): Draft {
+  const win  = colorWindow(rng);
+  const flow: FlowSpec = {
+    theta:  sign(rng) * range(rng, 0.1, 0.42),
+    scale:  range(rng, 0.9, 0.975),
+    shear:  range(rng, -0.25, 0.25),
+    squash: range(rng, 0.75, 1.0),
+  };
+  const wFlow  = range(rng, 0.88, 0.955);
+  const wSeed  = 1 - wFlow;
+  const xforms = flowXforms(flow, [0, 0], [1], wFlow, win.at(1), Math.min(0.2, 2.2 * wSeed));
+
+  const angle  = range(rng, 0, 2 * Math.PI);
+  const radius = range(rng, 0.85, 1.15);
+  const petals = 1 + pickIdx(rng, 2);
+  const rim    = range(rng, 0.15, 0.4);            // share of seed weight drawn as petal edges
+  for (let k = 0; k < petals; k++) {
+    const a      = angle + k * range(rng, 0.5, 2.6);
+    const at     = polarPt(radius * range(rng, 0.85, 1.1), a);
+    const length = range(rng, 0.35, 0.75);
+    // No wider than about one angular step, or the petals merge into fog.
+    const width  = Math.min(length * 0.5, radius * Math.abs(flow.theta) * range(rng, 0.45, 1.25));
+    const tilt   = a + range(rng, -0.7, 0.7);
+    // Petal body: unit disc → ellipse, long axis roughly radial.
+    xforms.push(xform(
+      wSeed * (1 - rim) / petals, win.at(0.15 + 0.5 * k), range(rng, 0.7, 1),
+      [0, 0, 0, 0, 0, 0], [{ name: rng() < 0.5 ? 'blur' : 'gaussian_blur', amount: 1 }],
+      affineAbout(rotScale(tilt, length, width), [0, 0], at),
+    ));
+    // Petal edge: the whole figure squeezed onto the petal's long axis.
+    const l = mul2(rotScale(tilt, length, rng() < 0.5 ? 0 : range(rng, 0.002, 0.02)),
+                   rotScale(-range(rng, 0, Math.PI), 1, 1));
+    xforms.push(xform(wSeed * rim / petals, win.at(0), range(rng, 0.8, 1),
+      affineAbout(l, [0, 0], [at[0] + Math.cos(tilt + Math.PI / 2) * width * 0.9, at[1] + Math.sin(tilt + Math.PI / 2) * width * 0.9]),
+      LINEAR));
+  }
+  // No lens: the spiral is the figure, and a bent one reads as a mistake.
+  return { xforms };
+}
+
 const BUILDERS: Record<FlameStyle, (rng: Rng) => Draft> = {
   silk: buildSilk, fan: buildFan, plume: buildPlume, foam: buildFoam, veil: buildVeil,
+  rosette: buildRosette, nebula: buildNebula, aurora: buildAurora, shell: buildShell,
 };
+
+// Styles that judge their candidates by their own standard (default otherwise).
+const STYLE_SCORER: Partial<Record<FlameStyle, CompositionScorer>> = {
+  nebula: nebulaScore,
+};
+
+// Styles that are light rather than line. Their xform colours are moved, as a
+// block, to the brightest stretch of the palette: squeezed to at most
+// LUMINOUS_SPAN of it (order and spacing kept, so the colour relationships a
+// builder set up survive) and slid to where the mean luminance is highest. A
+// curtain of light drawn from the navy end of a gradient is a dark smear, and
+// no exposure setting rescues it.
+const LUMINOUS_STYLES: ReadonlySet<FlameStyle> = new Set<FlameStyle>(['aurora']);
+const LUMINOUS_SPAN = 0.4;
+
+// Pure function of (xforms, palette): no rng, so it cannot disturb the
+// structural stream.
+function moveToBrightest(xforms: Xform[], palette: string): void {
+  const bytes = getGradientBytes(palette);
+  const luma  = (t: number): number => {
+    const i = Math.min(255, Math.max(0, Math.round(t * 255))) * 3;
+    return (0.2126 * bytes[i] + 0.7152 * bytes[i + 1] + 0.0722 * bytes[i + 2]) / 255;
+  };
+  let lo = 1;
+  let hi = 0;
+  for (const xf of xforms) {
+    lo = Math.min(lo, xf.color);
+    hi = Math.max(hi, xf.color);
+  }
+  const span  = hi - lo;
+  const width = Math.min(span, LUMINOUS_SPAN);
+  const place = (c: number, start: number): number =>
+    span > 0 ? start + (c - lo) * (width / span) : start;
+
+  const STEPS = 64;
+  let bestStart = lo;
+  let bestLuma  = -1;
+  for (let k = 0; k <= STEPS; k++) {
+    const start = (1 - width) * (k / STEPS);
+    let sum = 0;
+    let w   = 0;
+    for (const xf of xforms) {
+      const influence = xf.weight * xf.colorSpeed;
+      sum += influence * luma(place(xf.color, start));
+      w   += influence;
+    }
+    const mean = w > 0 ? sum / w : 0;
+    if (mean > bestLuma + 1e-9) { bestLuma = mean; bestStart = start; }
+  }
+  for (const xf of xforms) xf.color = Math.min(1, Math.max(0, place(xf.color, bestStart))) + 0;
+}
+
+// Styles whose figure is symmetric about the IFS origin: the view is centred
+// there (the composer still chooses the zoom).
+const CENTRED_STYLES: ReadonlySet<FlameStyle> = new Set<FlameStyle>(['rosette']);
 
 // ---------------------------------------------------------------------------
 // Generator
@@ -617,11 +965,25 @@ function normaliseWeights(xforms: Xform[]): void {
 }
 
 export type FlameGenerateOptions = {
-  // Force a style instead of drawing one (visual QA / tests). The structural
-  // rng stream still spends the style draw, so the rest of the genome matches
-  // what the seed would produce had it drawn that style.
+  // Exactly one style. Shorthand for `styles: [style]`; wins if both are given.
   style?: FlameStyle;
+  // The styles the seed may draw from, with the usual weights renormalised over
+  // them. Absent or empty = every style ("Any"); unknown ids are ignored.
+  // Either way the structural rng stream spends exactly one draw on the style,
+  // so the rest of the genome is what the seed would produce had it drawn that
+  // style unprompted.
+  styles?: readonly FlameStyle[];
 };
+
+export const FLAME_STYLE_WEIGHTS: Readonly<Record<FlameStyle, number>> = STYLE_WEIGHTS;
+
+// The allowed styles, in FLAME_STYLES order, without duplicates or unknown ids.
+function allowedStyles(opts: FlameGenerateOptions): FlameStyle[] {
+  if (opts.style !== undefined && FLAME_STYLES.includes(opts.style)) return [opts.style];
+  const wanted = new Set<string>(opts.styles ?? []);
+  const allowed = FLAME_STYLES.filter(s => wanted.has(s));
+  return allowed.length > 0 ? allowed : [...FLAME_STYLES];
+}
 
 export type GeneratedFlame = {
   genome: FlameGenome;
@@ -632,6 +994,16 @@ export type GeneratedFlame = {
   composition?: Composition;
 };
 
+// The order styles are tried in: the drawn style first; if it yields nothing
+// above MIN_SCORE, the other allowed styles, and only then the rest.
+export function flameStyleOrder(first: FlameStyle, allowed: readonly FlameStyle[]): FlameStyle[] {
+  return [
+    first,
+    ...allowed.filter(s => s !== first),
+    ...FLAME_STYLES.filter(s => s !== first && !allowed.includes(s)),
+  ];
+}
+
 // Produce a deterministic FlameGenome + composed view from `seed`.
 // Same seed always → same result; different seed → different result (G4).
 export function randomizeFlameGenomeWithView(
@@ -641,17 +1013,17 @@ export function randomizeFlameGenomeWithView(
   const rng = mulberry32(seed);
 
   // 1. style  2. palette  3. view rotation — fixed order, one draw each (+1 for the angle).
-  const drawn    = pickWeighted(rng, FLAME_STYLES.map(s => [s, STYLE_WEIGHTS[s]] as const));
+  const allowed  = allowedStyles(opts);
+  const first    = pickWeighted(rng, allowed.map(s => [s, STYLE_WEIGHTS[s]] as const));
   const palette  = pick(rng, GRADIENT_NAMES) as FlamePaletteName;
   const rotation = rng() < 0.55 ? 0 : sign(rng) * range(rng, 0.15, 0.75);
 
-  // Style order: the chosen style first, then the rest as fallbacks.
-  const first  = opts.style ?? drawn;
-  const styles = [first, ...FLAME_STYLES.filter(s => s !== first)];
+  const styles = flameStyleOrder(first, allowed);
 
   for (const style of styles) {
     let best: { draft: Draft; comp: Composition } | null = null;
-    for (let i = 0; i < CANDIDATES; i++) {
+    const tries = STYLE_CANDIDATES[style] ?? CANDIDATES;
+    for (let i = 0; i < tries; i++) {
       const draft = BUILDERS[style](rng);
       normaliseWeights(draft.xforms);
       const probeGenome: FlameGenome = {
@@ -660,10 +1032,12 @@ export function randomizeFlameGenomeWithView(
       };
       // Probe seed derived from `seed` — independent of the structural stream.
       const probe = iterate(probeGenome, (seed ^ 0x9e3779b9) + i, PROBE_SAMPLES);
-      const comp  = composeView(probe, rotation);
+      const comp  = composeView(probe, rotation, STYLE_SCORER[style]);
       if (comp && (!best || comp.score > best.comp.score)) best = { draft, comp };
     }
     if (!best || best.comp.score < MIN_SCORE) continue;
+    if (CENTRED_STYLES.has(style)) best.comp.view = { ...best.comp.view, center: [0, 0] };
+    if (LUMINOUS_STYLES.has(style)) moveToBrightest(best.draft.xforms, palette);
 
     const gamma = STYLE_GAMMA[style];
     const genome: FlameGenome = {
@@ -678,7 +1052,8 @@ export function randomizeFlameGenomeWithView(
     // Exposure from the image the renderer will actually accumulate: same
     // (genome, seed) stream, framed by the chosen view.
     const exposure = autoExposure(
-      iterate(genome, seed, EXPOSURE_SAMPLES), best.comp.view, gamma, EXPOSE_TARGET, EXPOSE_PCT,
+      iterate(genome, seed, EXPOSURE_SAMPLES), best.comp.view, gamma, EXPOSE_TARGET,
+      STYLE_EXPOSE_PCT[style] ?? EXPOSE_PCT,
     );
     genome.brightness = Math.min(BRIGHTNESS_MAX, Math.max(BRIGHTNESS_MIN, exposure.brightness));
     return { genome, view: best.comp.view, style, composition: best.comp };
@@ -695,11 +1070,12 @@ export function randomizeFlameGenome(seed: number, opts: FlameGenerateOptions = 
 // Wrap the genome in a complete FractalPreset (renderer:'flame') with the
 // composed view — the attractor fills the frame like the reference images.
 export function randomizeFlamePreset(seed: number, opts: FlameGenerateOptions = {}): FractalPreset {
-  const { genome, view } = randomizeFlameGenomeWithView(seed, opts);
+  const { genome, view, style } = randomizeFlameGenomeWithView(seed, opts);
   return {
     ...DEFAULT_PRESET,
     version:   3,
-    name:      `Flame #${seed >>> 0}`,
+    // Named after the style actually produced (a forced style can fall through).
+    name:      `${style === 'fallback' ? 'Flame' : FLAME_STYLE_INFO[style].label} #${seed >>> 0}`,
     seed,
     renderer:  'flame',
     flame:     genome,

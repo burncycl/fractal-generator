@@ -25,6 +25,14 @@ export type Composition = {
   coherence: number;      // orientedness of density gradients (dust ≲ 0.4, lines ≳ 0.6)
 };
 
+// The measurements a window is judged on. `balance` is the lit share of the
+// emptiest frame quadrant (0 = one quadrant empty, 1 = all four full).
+export type CompositionMetrics = Omit<Composition, 'view' | 'score'> & { balance: number };
+
+// A style may judge windows by its own standard (a nebula wants wall-to-wall
+// cloud, which the default score reads as fog). Must be a pure function.
+export type CompositionScorer = (m: CompositionMetrics) => number;
+
 // Coherence calibration (see scoreWindow): at or below DUST the image reads as
 // fog/fractal dust; at or above LINE it reads as drawn filaments and rims.
 const COHERENCE_DUST = 0.38;
@@ -62,6 +70,7 @@ function percentile(sorted: Float32Array, p: number): number {
 function scoreWindow(
   qx: Float32Array, qy: Float32Array, n: number,
   cx: number, cy: number, halfH: number,
+  scorer?: CompositionScorer,
 ): Omit<Composition, 'view'> {
   const halfW = halfH * ASPECT;
   const fine  = new Float32Array(FINE_W * FINE_H);
@@ -197,15 +206,21 @@ function scoreWindow(
   const detailTerm  = 0.25 + 0.75 * Math.min(1, detail / 0.8);
   const cohTerm     = 0.2 + 0.8 * Math.min(1, Math.max(0, coherence - COHERENCE_DUST) / (COHERENCE_LINE - COHERENCE_DUST));
 
-  const score = covTerm * concTerm * (0.35 + 0.65 * structTerm) * frameTerm * balanceTerm * detailTerm * cohTerm;
+  const metrics = { coverage, inFrame, concentration, structure, detail, coherence, balance: minQuad };
+  const score = scorer
+    ? scorer(metrics)
+    : covTerm * concTerm * (0.35 + 0.65 * structTerm) * frameTerm * balanceTerm * detailTerm * cohTerm;
   return { score, coverage, inFrame, concentration, structure, detail, coherence };
 }
 
 // Find the best 16:9 composition for a probe (triples of x, y, colour).
 // `rotation` is the desired view rotation (radians); it is baked into the
-// framing so the returned view centres correctly once rotated.
+// framing so the returned view centres correctly once rotated. `scorer`
+// replaces the default window score (the measurements are unchanged).
 // Returns null when the probe is degenerate (collapsed or unbounded).
-export function composeView(samples: Float32Array, rotation: number): Composition | null {
+export function composeView(
+  samples: Float32Array, rotation: number, scorer?: CompositionScorer,
+): Composition | null {
   const n = Math.floor(samples.length / 3);
   if (n < 1000) return null;
 
@@ -253,7 +268,7 @@ export function composeView(samples: Float32Array, rotation: number): Compositio
   for (const [halfH, lean] of windows) {
     const cx = bx + (mx - bx) * lean;
     const cy = by + (my - by) * lean;
-    const s  = scoreWindow(qx, qy, n, cx, cy, halfH);
+    const s  = scoreWindow(qx, qy, n, cx, cy, halfH, scorer);
     if (!best || s.score > best.score) {
       best = {
         ...s,
