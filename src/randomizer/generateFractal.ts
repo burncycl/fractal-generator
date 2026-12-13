@@ -71,10 +71,13 @@ const BAILOUT2 = DEFAULT_PRESET.fractal.bailout * DEFAULT_PRESET.fractal.bailout
 // Image height the boundary line width is expressed against (coloring.glsl).
 const REF_LINES = 1080;
 
-/** Boundary line half-width every generated preset uses, in 1/1080ths of the image height. */
-export const EDGE_WIDTH = 1.6;
+/** Subtle boundary hairline every generated preset uses, in 1/1080ths of the image height. */
+export const EDGE_WIDTH = 0.25;
 
-// Distance, in line widths, within which the boundary treatment still reads as dark.
+// Boundary-proximity width (in 1/1080ths of image height) used by the coarse 80x45
+// composition probe to detect thin boundary filaments and valleys. Kept wider than
+// the rendered hairline so composition scoring still sees thin Julia/spiral boundaries.
+const PROBE_BOUNDARY_WIDTH = 1.6;
 const EDGE_DARK_REACH = 1.5;
 
 const ITER_MIN = 160;
@@ -167,9 +170,9 @@ export function probeView(
   const grid = new Float32Array(PROBE_W * PROBE_H);
   const lit: number[] = [];
   const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
-  // The shader ramps from dark at 0.5 widths to lit at 2.5 (boundaryShade); a point
-  // reads as dark up to about the middle of that ramp.
-  const line = (EDGE_WIDTH * EDGE_DARK_REACH * 2) / (zoom * REF_LINES);   // plane units
+  // Coarse boundary-proximity threshold so the 80x45 composition probe detects thin
+  // filaments and valleys even though the rendered edge line is a delicate hairline.
+  const line = (PROBE_BOUNDARY_WIDTH * EDGE_DARK_REACH * 2) / (zoom * REF_LINES);   // plane units
   let interior = 0, edge = 0, maxCount = 0;
 
   for (let j = 0; j < PROBE_H; j++) {
@@ -430,7 +433,7 @@ const QUICK_MARGIN = 0.12;
 function quickDark(shape: Shape, rotation: number): number {
   const julia = shape.type === 'julia' ? shape.juliaConstant : null;
   const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
-  const line = (EDGE_WIDTH * EDGE_DARK_REACH * 2) / (shape.zoom * REF_LINES);
+  const line = (PROBE_BOUNDARY_WIDTH * EDGE_DARK_REACH * 2) / (shape.zoom * REF_LINES);
   let dark = 0;
   for (let j = 0; j < QUICK_H; j++) {
     const ny = ((j + 0.5) / QUICK_H) * 2 - 1;

@@ -88,8 +88,14 @@ test('about: closes with ×, with Escape, with the footer button, and by clickin
 
 test('about: the app behind is untouched by opening and closing it', async ({ page }) => {
   const picture = (): Promise<Buffer> => page.screenshot({ clip: { x: 120, y: 60, width: 300, height: 300 } });
-  await page.waitForTimeout(400);
-  const before = await picture();
+  // Let progressive escape-time AA finish its 16 frames before snapshotting.
+  let before = await picture();
+  for (let i = 0; i < 40; i++) {
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    const next = await picture();
+    if (next.equals(before)) break;
+    before = next;
+  }
   await aboutButton(page).click();
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();

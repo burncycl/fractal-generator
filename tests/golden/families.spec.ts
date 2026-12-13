@@ -183,7 +183,15 @@ for (const which of ['flame', 'fractal'] as const) {
   test(`${which} families: every family can be switched off, and ${generate} greys out until one is chosen`, async ({ page }) => {
     const button = page.getByRole('button', { name: generate, exact: true });
     await expect(button).toBeEnabled();
-    const before = await page.screenshot({ clip: { x: 0, y: 0, width: 420, height: 480 } });
+    const clip = { x: 0, y: 0, width: 420, height: 480 };
+    // Let progressive escape-time AA settle before snapshotting the untouched canvas.
+    let before = await page.screenshot({ clip });
+    for (let i = 0; i < 40; i++) {
+      await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      const next = await page.screenshot({ clip });
+      if (next.equals(before)) break;
+      before = next;
+    }
 
     // "None" clears the whole list in one click.
     await pickerButton(page, which).click();

@@ -33,7 +33,9 @@ async function canvasScreenshot(page: Page): Promise<Buffer> {
 async function settledScreenshot(page: Page): Promise<Buffer> {
   let prev = await canvasScreenshot(page);
   for (let i = 0; i < 40; i++) {
-    await page.waitForTimeout(250);
+    // Wait for real animation frames (not a fixed timer) so software GL under
+    // parallel load cannot return the same frame twice before progressive AA finishes.
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     const next = await canvasScreenshot(page);
     if (next.equals(prev)) return next;
     prev = next;

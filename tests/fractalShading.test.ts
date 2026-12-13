@@ -136,9 +136,9 @@ describe('shader contracts', () => {
     expect(gen).toContain('> 1e18) big = true;');
   });
 
-  it('measures the boundary line against a 1080-line image, with a floor in render pixels', () => {
+  it('measures the boundary line against a 1080-line image without a pixel-size floor', () => {
     expect(coloring).toContain('float refPx = viewHeight / 1080.0;');
-    expect(coloring).toContain('float w = max(uEdgeWidth * refPx, 1.5 * devPx);');
+    expect(coloring).toContain('float w = uEdgeWidth * refPx;');
     expect(frag).toContain('boundaryShade(col, res, 2.0 / uZoom, uResolution.y)');
   });
 });

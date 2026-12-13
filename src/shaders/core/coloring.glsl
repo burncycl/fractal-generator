@@ -58,29 +58,22 @@ vec3 stripeShade(vec3 col, float stripe) {
 
 // Boundary treatment from the distance estimate.
 //
-// Next to the set the escape count changes by many palette cycles per pixel and
-// escaped points interleave with unescaped ones, so point sampling there is
-// per-pixel noise. The distance estimate says how far a point is from the set:
-// within one line-width it is drawn in the interior colour, with a smooth ramp —
-// thin filaments become clean anti-aliased lines and the chaotic band becomes a
-// solid edge. The width is in 1/1080ths of the image height (so preview and
-// export match), but never below one render-target pixel (so it cannot alias).
+// `uEdgeWidth` draws a clean outline of width `uEdgeWidth` in 1/1080ths of the image
+// height (so preview and export match). Anti-aliasing is handled by progressive
+// sub-pixel accumulation (live view) and supersampling (export), so the edge line
+// needs no pixel-size floor and can stay a delicate hairline without swallowing fine
+// filaments.
 //   viewHeight = plane units spanned by the image height; lines = render-target height.
 vec3 boundaryShade(vec3 col, EscapeResult res, float viewHeight, float lines) {
     float refPx = viewHeight / 1080.0;
-    float devPx = viewHeight / lines;
     if (uHalo > 0.0) {
         // Glow that hugs the boundary and falls off over a few line-widths.
         float g = refPx * 6.0 / (res.de + refPx * 6.0);
         col *= 1.0 + uHalo * 3.0 * g * g;
     }
     if (uEdgeWidth > 0.0) {
-        float w = max(uEdgeWidth * refPx, 1.5 * devPx);
-        // Fully dark inside half a width, fully lit beyond 2.5 widths. The long
-        // ramp matters in the dense parts of a set: a gap only a few pixels across
-        // never gets far from the boundary, so it stays dim instead of flashing
-        // on as an isolated bright dot.
-        float cov = smoothstep(0.5 * w, 2.5 * w, res.de);
+        float w = uEdgeWidth * refPx;
+        float cov = smoothstep(0.25 * w, 1.0 * w, res.de);
         col = mix(interiorColor(res), col, cov);
     }
     return col;

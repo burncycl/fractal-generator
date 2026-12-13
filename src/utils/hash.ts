@@ -33,3 +33,34 @@ export function computeFlameKey(preset: FractalPreset): string {
   if (preset.flame !== undefined) relevant['flame'] = preset.flame;
   return fnv1a32(canonicalJSON(relevant)).toString(16).padStart(8, '0');
 }
+
+// computeFractalKey — FNV-1a dirty key over the FractalPass-relevant preset fields.
+// Changes to downstream Grade/Bloom/Export fields (contrast, brightness, gamma,
+// hueShift, saturation, bloom*, vignette, grain, tonemap, export) do NOT change
+// the key and therefore do NOT restart progressive anti-aliasing.
+export function computeFractalKey(preset: FractalPreset): string {
+  const c = preset.color;
+  const relevant: Record<string, unknown> = {
+    renderer: preset.renderer,
+    fractal:  preset.fractal,
+    view:     preset.view,
+    color: {
+      palette:        c.palette,
+      mode:           c.mode,
+      gradientOffset: c.gradientOffset,
+      gradientScale:  c.gradientScale,
+      paletteSpace:   c.paletteSpace ?? 'linear',
+      paletteWrap:    c.paletteWrap  ?? 'repeat',
+      edgeWidth:      c.edgeWidth    ?? 0,
+      halo:           c.halo         ?? 0,
+      stripeDensity:  c.stripeDensity ?? 0,
+      stripeAmount:   c.stripeAmount ?? 0,
+    },
+    effects: {
+      warp:     preset.effects.warp,
+      warpFreq: preset.effects.warpFreq,
+      glow:     preset.effects.glow,
+    },
+  };
+  return fnv1a32(canonicalJSON(relevant)).toString(16).padStart(8, '0');
+}

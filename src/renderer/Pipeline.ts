@@ -12,7 +12,8 @@ import { FlamePass } from './passes/FlamePass.js';
 import { FlameDePass, deRadiusOf } from './passes/FlameDePass.js';
 import { FlameTonemapPass } from './passes/FlameTonemapPass.js';
 import { createChaosIterator } from '../flame/chaosGame.js';
-import { computeFlameKey } from '../utils/hash.js';
+import { computeFlameKey, computeFractalKey } from '../utils/hash.js';
+import { FRACTAL_AA_JITTER, FRACTAL_AA_SAMPLES } from './fractalAa.js';
 import { FLAME_REF_WIDTH, FLAME_REF_HEIGHT } from '../flame/tonemapConstants.js';
 
 // Batch size (samples/frame) and drag-degradation factor for progressive accumulation.
@@ -72,8 +73,10 @@ export class Pipeline {
   private readonly _filter: 'linear' | 'nearest';
 
   // Active render targets — null until first frame / after resize
-  private _rtScene:  RenderTarget | null = null;
-  private _rtBright: RenderTarget | null = null;
+  private _rtScene:     RenderTarget | null = null;
+  // Ping-pong partner for progressive escape-time AA (float RT only; null on rgba8)
+  private _rtScenePrev: RenderTarget | null = null;
+  private _rtBright:    RenderTarget | null = null;
   private _rtBloomA: RenderTarget | null = null;
   private _rtBloomB: RenderTarget | null = null;
   private _rtGraded: RenderTarget | null = null;
@@ -94,6 +97,9 @@ export class Pipeline {
   // frames rendered since — see the DE cache note in render().
   private _flameDeCount = -1;
   private _flameFramesSinceDe = 0;
+  // Renderer-private escape-time progressive AA state (never in RuntimeState/port).
+  private _fractalAccumCount = 0;
+  private _fractalDirtyKey = '';
   // Coarse progress of the last interactive frame (phase + fraction only). The
   // one thing derived from the counters above that leaves the renderer.
   private _progress: RenderProgress = RENDER_DONE;
@@ -189,6 +195,21 @@ export class Pipeline {
       } finally {
         tmpAccum.dispose();
         tmpDe.dispose();
+      }
+    } else if (scene.width > outW && this._precision !== 'rgba8' && scene.width <= outW * 2) {
+      // Export at ssaa=2 (2x2 sub-pixels): run 4 jittered passes ping-ponging
+      // bright <-> scene for 16 samples per output pixel, matching the live view's
+      // converged AA with zero extra RT allocations. (ssaa=1 stays single-pass so
+      // golden references remain byte-identical.)
+      const passes = 4;
+      for (let k = 0; k < passes; k++) {
+        const writeTarget = k % 2 === 0 ? bright : scene;
+        const prevAccum   = k === 0 ? null : (k % 2 === 0 ? scene : bright);
+        this._fractalPass.render(preset, runtime, scene.width, scene.height, writeTarget, {
+          jitter: FRACTAL_AA_JITTER[k],
+          prevAccum,
+          blendWeight: 1 / (k + 1),
+        });
       }
     } else {
       this._fractalPass.render(preset, runtime, scene.width, scene.height, scene);
@@ -308,19 +329,56 @@ export class Pipeline {
         this._progress = RENDER_DONE;
       }
     } else {
-      // ---------- Escape-time fractal path (unchanged) ----------
-      this._fractalPass.render(preset, runtime, effectiveW, effectiveH, rt.scene);
+      // ---------- Escape-time fractal path (progressive jittered AA) ----------
+      const animating = preset.animation.enabled
+        && (preset.effects.warp > 0 || preset.animation.drift !== 0);
+      const canAccum = this._rtScenePrev !== null && !runtime.isDragging && !animating;
+
+      if (!canAccum) {
+        this._fractalAccumCount = 0;
+        this._fractalDirtyKey = '';
+        this._fractalPass.render(preset, runtime, effectiveW, effectiveH, this._rtScene);
+      } else {
+        const key = computeFractalKey(preset);
+        if (key !== this._fractalDirtyKey) {
+          this._fractalDirtyKey = key;
+          this._fractalAccumCount = 0;
+        }
+        if (this._fractalAccumCount === 0) {
+          // Sample 0: exact pixel center (0, 0) — frame 0 matches single-sample output.
+          this._fractalPass.render(preset, runtime, effectiveW, effectiveH, this._rtScene);
+          this._fractalAccumCount = 1;
+        } else if (this._fractalAccumCount < FRACTAL_AA_SAMPLES) {
+          // Ping-pong _rtScene <-> _rtScenePrev and blend the next jittered sample.
+          const prev = this._rtScene!;
+          this._rtScene = this._rtScenePrev;
+          this._rtScenePrev = prev;
+          const jitter = FRACTAL_AA_JITTER[this._fractalAccumCount];
+          const blendWeight = 1 / (this._fractalAccumCount + 1);
+          this._fractalPass.render(preset, runtime, effectiveW, effectiveH, this._rtScene, {
+            jitter,
+            prevAccum: this._rtScenePrev,
+            blendWeight,
+          });
+          this._fractalAccumCount++;
+        }
+        // Once _fractalAccumCount === FRACTAL_AA_SAMPLES, _rtScene already holds
+        // the converged 16-sample HDR image — skip FractalPass on idle frames.
+      }
       this._progress = RENDER_DONE;   // complete within this frame
     }
 
+    // Re-read this._rtScene in case progressive AA swapped it with _rtScenePrev.
+    const sceneRt = this._rtScene!;
+
     // 2–3. Bloom (skipped while dragging — decision #8; GradePass receives null bloom)
     if (runtime.bloomEnabled) {
-      this._prefilterPass.render(preset, rt.scene, rt.bright);
+      this._prefilterPass.render(preset, sceneRt, rt.bright);
       this._blurPass.render(rt.bright, rt.bloomA, rt.bloomB);
     }
 
     // 4. GradePass → RT_graded
-    this._gradePass.render(preset, rt.scene, runtime.bloomEnabled ? rt.bloomB : null, rt.graded);
+    this._gradePass.render(preset, sceneRt, runtime.bloomEnabled ? rt.bloomB : null, rt.graded);
 
     // 5. PresentPass → canvas
     this._presentPass.render(rt.graded, canvasW, canvasH, null);
@@ -334,8 +392,9 @@ export class Pipeline {
   private _reallocRTs(w: number, h: number): void {
     this._disposeRTs();
     const mk = () => new RenderTarget(this.gl, w, h, this._precision, this._filter);
-    this._rtScene  = mk();
-    this._rtBright = mk();
+    this._rtScene     = mk();
+    this._rtScenePrev = this._precision !== 'rgba8' ? mk() : null;
+    this._rtBright    = mk();
     this._rtBloomA = mk();
     this._rtBloomB = mk();
     this._rtGraded = mk();
@@ -345,10 +404,12 @@ export class Pipeline {
       this._rtAccumDe = new RenderTarget(this.gl, w, h, this._precision, 'nearest');
     }
     // RT size change invalidates the current accumulation.
-    this._flameIterator   = null;
-    this._flameAccumCount = 0;
-    this._flameDeCount    = -1;
-    this._flameDirtyKey   = '';  // '' forces dirty-key reset on next flame frame
+    this._flameIterator     = null;
+    this._flameAccumCount   = 0;
+    this._flameDeCount      = -1;
+    this._flameDirtyKey     = '';  // '' forces dirty-key reset on next flame frame
+    this._fractalAccumCount = 0;
+    this._fractalDirtyKey   = '';
     this._effectiveW = w;
     this._effectiveH = h;
   }
@@ -391,13 +452,14 @@ export class Pipeline {
 
   private _disposeRTs(): void {
     this._rtScene?.dispose();
+    this._rtScenePrev?.dispose();
     this._rtBright?.dispose();
     this._rtBloomA?.dispose();
     this._rtBloomB?.dispose();
     this._rtGraded?.dispose();
     this._rtAccum?.dispose();
     this._rtAccumDe?.dispose();
-    this._rtScene = this._rtBright = this._rtBloomA = this._rtBloomB = this._rtGraded = null;
+    this._rtScene = this._rtScenePrev = this._rtBright = this._rtBloomA = this._rtBloomB = this._rtGraded = null;
     this._rtAccum = null;
     this._rtAccumDe = null;
   }

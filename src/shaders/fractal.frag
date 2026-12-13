@@ -10,6 +10,9 @@ uniform vec2  uResolution;
 uniform float uZoom;
 uniform vec2  uCenter;
 uniform float uRotation;
+uniform vec2  uJitter;           // sub-pixel offset in pixels; (0,0) = pixel center
+uniform sampler2D uPrevAccum;    // previous accumulated frame (unused when uBlendWeight >= 1.0)
+uniform float uBlendWeight;      // 1.0 = overwrite; 1/(n+1) = running average for progressive AA
 
 // Fractal uniforms
 uniform int   uFractalType;   // 0 = mandelbrot, 1 = julia, 2 = burningShip
@@ -63,7 +66,7 @@ void main() {
     // Screen → complex-plane coordinate mapping
     // -----------------------------------------------------------------------
     // NDC in [-1, 1]^2 with aspect-ratio correction along x.
-    vec2 ndc = (gl_FragCoord.xy / uResolution) * 2.0 - 1.0;
+    vec2 ndc = ((gl_FragCoord.xy + uJitter) / uResolution) * 2.0 - 1.0;
     ndc.x *= uResolution.x / uResolution.y;
 
     // Rotation around the origin.
@@ -119,6 +122,13 @@ void main() {
 
     // GradePass applies contrast/brightness/tonemap/gamma/vignette/grain.
     // PresentPass applies sRGB OETF — G5.
+
+    // Progressive anti-aliasing: running average with previous accumulated frame.
+    // Neutral when uBlendWeight >= 1.0 (single-sample / golden / drag path).
+    if (uBlendWeight < 1.0) {
+        vec3 prev = texelFetch(uPrevAccum, ivec2(gl_FragCoord.xy), 0).rgb;
+        col = mix(prev, col, uBlendWeight);
+    }
 
     fragColor = vec4(col, 1.0);
 }
