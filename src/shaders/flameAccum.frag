@@ -6,9 +6,10 @@ precision highp float;
 // Called with blendFunc(ONE, ONE) so each fragment additively accumulates
 // into the float histogram RT_accum (rgba32f or rgba16f).
 //
-// The palette is a 256×1 RGB LUT texture (uPalette). FlamePass builds it from either
-// an IQ-cosine palette (baked) or an Apophysis cmap LUT — so both palette families
-// share one sampling path (spec Open Question #3).
+// The palette is a 256×1 sRGB LUT texture (uPalette), linearised by the GPU on
+// sampling. FlamePass builds it for any flame palette family — IQ-cosine (baked),
+// Apophysis cmap, or designed gradient — so all share one sampling path
+// (see src/flame/flamePalettes.ts).
 
 uniform sampler2D uPalette; // 256×1 RGB gradient (colorIndex → RGB)
 

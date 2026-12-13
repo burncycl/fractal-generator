@@ -14,18 +14,18 @@
 // deterministic (G4: no rng, no time).
 
 import type { FlamePaletteName } from '../app/preset.js';
-import { isCmapName, getCmapBytes } from './cmapPalettes.js';
+import { isLutPaletteName, getFlamePaletteBytes } from './flamePalettes.js';
 import { PALETTES } from '../shaders/palettes.js';
 
 export const FLAME_SWATCH_COUNT = 256;
 
 // Sample a flame palette at t ∈ [0,1] → [r,g,b] bytes (0–255).
-// Mirrors FlamePass._getPaletteLUT: cmap palettes use their raw 256-entry LUT;
-// IQ-cosine palettes use the canonical formula from palettes.ts.
+// Mirrors FlamePass._getPaletteLUT: LUT palettes (cmap / gradient) use their
+// 256-entry LUT; IQ-cosine palettes use the canonical formula from palettes.ts.
 export function flamePaletteRgb(name: FlamePaletteName, t: number): [number, number, number] {
   const tc = Math.min(Math.max(t, 0), 1);
-  if (isCmapName(name)) {
-    const bytes = getCmapBytes(name);           // 768 bytes = 256 × RGB
+  if (isLutPaletteName(name)) {
+    const bytes = getFlamePaletteBytes(name);   // 768 bytes = 256 × RGB
     const i = Math.min(255, Math.floor(tc * 256)) * 3;
     return [bytes[i], bytes[i + 1], bytes[i + 2]];
   }

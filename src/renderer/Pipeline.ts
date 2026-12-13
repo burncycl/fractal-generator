@@ -12,6 +12,7 @@ import { FlameDePass, deRadiusOf } from './passes/FlameDePass.js';
 import { FlameTonemapPass } from './passes/FlameTonemapPass.js';
 import { createChaosIterator } from '../flame/chaosGame.js';
 import { computeFlameKey } from '../utils/hash.js';
+import { FLAME_REF_WIDTH, FLAME_REF_HEIGHT } from '../flame/tonemapConstants.js';
 
 // Batch size (samples/frame) and drag-degradation factor for progressive accumulation.
 // 250k/frame converges a 50M budget in ~3.5s at 60fps; the CPU cost only applies
@@ -24,7 +25,7 @@ const FLAME_DRAG_FACTOR = 0.05;
 // window sizes. Capped at 4× budget: a devicePixelRatio-2 1080p canvas is 4×
 // the reference pixel count, and the old 2× cap silently halved spp there —
 // the direct cause of the residual speckle/blob look (paste-nexus 871–873).
-const FLAME_REF_PIXELS  = 1920 * 1080;
+const FLAME_REF_PIXELS  = FLAME_REF_WIDTH * FLAME_REF_HEIGHT;
 const FLAME_TARGET_MAX  = 4.0;
 // After the target is reached the accumulator keeps refining in small batches
 // up to REFINE_FACTOR × target. The tonemap normalises by spp and the DE kernel
@@ -32,6 +33,11 @@ const FLAME_TARGET_MAX  = 4.0;
 // flam3/Apophysis reference quality (hundreds of spp) instead of freezing at
 // ~24 spp. Bounded so an idle tab does not burn CPU forever.
 const FLAME_REFINE_FACTOR = 8;
+// Frames between density-estimation refreshes while the histogram is still
+// changing: tighter during the initial convergence (the image is visibly
+// forming), looser during idle refinement (changes are subtle).
+const FLAME_DE_INTERVAL_CONVERGE = 2;
+const FLAME_DE_INTERVAL_REFINE   = 6;
 // Export batch size: bounds peak memory to ~12 MB of sample data per chunk.
 // A one-shot iterate(sampleBudget) at the 30M default would allocate ~360 MB —
 // a tab-freeze/OOM risk. Batch-concat is byte-identical to one-shot (chaosGame
@@ -46,7 +52,7 @@ const FLAME_EXPORT_MAX  = 8.0;
 
 // Pipeline — fixed pass order per spec §Pipeline:
 //   FractalPass → BloomPrefilterPass → BloomBlurPass → GradePass → PresentPass
-// When preset.renderer === 'flame' (flame-v2):
+// When preset.renderer === 'flame':
 //   FlamePass → FlameDePass → FlameTonemapPass → (same bloom/grade/present)
 // Manages render target lifetimes and recreates them when the effective render size changes.
 export class Pipeline {
@@ -83,6 +89,10 @@ export class Pipeline {
   private _flameAccumCount = 0;
   // FNV-1a over renderer+seed+flame+view; '' forces reset on first flame frame.
   private _flameDirtyKey = '';
+  // Sample count RT_accumDE was last computed at (−1 = no valid DE cache), and
+  // frames rendered since — see the DE cache note in render().
+  private _flameDeCount = -1;
+  private _flameFramesSinceDe = 0;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -253,12 +263,34 @@ export class Pipeline {
         // DE → tonemap → RT_scene. DE is skipped while dragging (its adaptive
         // kernel is the most expensive pass) — the raw histogram is good enough
         // for the degraded drag preview.
-        const spp = this._flameAccumCount / (effectiveW * effectiveH);
+        //
+        // The scatter-form kernel costs (2R+1)² taps per pixel, so RT_accumDE is
+        // treated as a cache of the histogram it was computed from: it is only
+        // recomputed when the histogram has changed, and while accumulation is
+        // still running only every few frames (the tonemap normalises by the
+        // sample count the cache was built at, so a slightly stale cache is
+        // still correctly exposed). Once accumulation stops the pass costs
+        // nothing per frame.
         let tonemapSrc = this._rtAccum;
+        let tonemapCount = this._flameAccumCount;
         if (!runtime.isDragging && deRadiusOf(genome) > 0 && this._rtAccumDe) {
-          this._dePass.apply(this._rtAccum, genome, this._rtAccumDe);
-          tonemapSrc = this._rtAccumDe;
+          const settled  = this._flameAccumCount >= effectiveTarget;
+          const interval = this._flameAccumCount < resTarget
+            ? FLAME_DE_INTERVAL_CONVERGE
+            : FLAME_DE_INTERVAL_REFINE;
+          this._flameFramesSinceDe++;
+          if (this._flameDeCount !== this._flameAccumCount &&
+              (this._flameDeCount < 0 || settled || this._flameFramesSinceDe >= interval)) {
+            this._dePass.apply(this._rtAccum, genome, this._rtAccumDe);
+            this._flameDeCount       = this._flameAccumCount;
+            this._flameFramesSinceDe = 0;
+          }
+          tonemapSrc   = this._rtAccumDe;
+          tonemapCount = this._flameDeCount;
+        } else {
+          this._flameDeCount = -1;   // cache is stale once DE is bypassed (drag)
         }
+        const spp = tonemapCount / (effectiveW * effectiveH);
         this._tonemapPass.tonemap(tonemapSrc, genome, spp, rt.scene);
       } else {
         // Flame requested but unsupported (rgba8, no float RT) — clear to black rather
@@ -299,6 +331,7 @@ export class Pipeline {
     // RT size change invalidates the current accumulation.
     this._flameIterator   = null;
     this._flameAccumCount = 0;
+    this._flameDeCount    = -1;
     this._flameDirtyKey   = '';  // '' forces dirty-key reset on next flame frame
     this._effectiveW = w;
     this._effectiveH = h;
@@ -314,6 +347,7 @@ export class Pipeline {
       ? createChaosIterator(preset.flame, preset.seed)
       : null;
     this._flameAccumCount = 0;
+    this._flameDeCount    = -1;
   }
 
   // Clear a scene RT to opaque black — used when a flame preset is active but the

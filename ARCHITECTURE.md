@@ -101,7 +101,7 @@ The scene source is selected by `preset.renderer`:
     FractalPass ──────────────────────────────────────────────────────────────────────┐
      (RT_scene)                                                                       │
                                                                                       ▼
-  preset.renderer === 'flame' (flame-v2):                                   BloomPrefilterPass ──▶ BloomBlurPass ──▶ GradePass ──▶ PresentPass
+  preset.renderer === 'flame':                                              BloomPrefilterPass ──▶ BloomBlurPass ──▶ GradePass ──▶ PresentPass
     FlamePass ──▶ FlameDePass ──▶ FlameTonemapPass ──────────────────────▶  (RT_bright)       (ping-pong A/B)    (RT_graded)    (canvas/output)
    (RT_accum)    (RT_accumDE)     (histogram + spp → RT_scene)
 ```
@@ -113,16 +113,26 @@ The scene source is selected by `preset.renderer`:
   batches as `gl.POINTS` with additive blending into `RT_accum` (float histogram,
   `rgba32f` / `rgba16f`). The CPU chaos game is seeded by `preset.seed` via `mulberry32`
   — deterministic, byte-identical across machines.
-- **FlameDePass** (flame-v2) applies flam3-style adaptive-kernel **density estimation**
-  to the raw histogram (`RT_accum` → `RT_accumDE`): per-pixel Epanechnikov kernel with
-  radius `deRadius / d^deCurve` clamped to `[deMinRadius, deRadius]` — wide smoothing
-  where the histogram is sparse (kills speckle), pass-through where it has converged
-  (preserves filament detail). Skipped while dragging and when `deRadius = 0`.
-- **FlameTonemapPass** (flame-v2) maps the histogram to linear RGB in `RT_scene` with
-  flam3's **absolute** log-density scale `k1·log(1 + d·k2)` where `k2 = 1/samplesPerPixel`
-  — *not* normalised to the global max density (that flame-v1 approach guaranteed a dim,
-  never-clipping image). Dense cores clip to white; `vibrancy = 1` applies gamma to
-  luminance only so palette saturation survives into the highlights.
+- **FlameDePass** applies flam3 **density estimation** to the raw histogram
+  (`RT_accum` → `RT_accumDE`) with *scatter* semantics evaluated as a gather: every
+  neighbour cell `q` contributes through its **own** Epanechnikov kernel of radius
+  `deRadius / d(q)^deCurve` clamped to `[deMinRadius, deRadius]`. A converged filament
+  (large `d`) deposits almost entirely onto itself and stays hairline-sharp; a lone
+  sample spreads over a wide disc. (Sizing the kernel from the *destination* pixel —
+  the flame-v2 approach — fattens every line, because dark pixels beside a filament
+  average it in.) Cost is `(2R+1)²` taps per pixel, so `RT_accumDE` is treated as a
+  cache: recomputed only when the histogram changed, every few frames while
+  accumulation is running, never once it has settled; large targets are drawn in
+  scissor strips. Skipped while dragging and when `deRadius = 0`.
+- **FlameTonemapPass** maps the histogram to linear RGB in `RT_scene` with flam3's
+  **absolute** log-density scale `k1·log(1 + d·k2)`, `k2 = 1/samplesPerPixel` — *not*
+  normalised to the global max density. It is **display-referred** like flam3: the
+  gamma-shaped brightness factor `L` is converted to linear light (`L^2.2`) before it
+  multiplies the mean linear palette colour, so after `PresentPass`'s sRGB encode the
+  displayed colour is `palette_sRGB × L`. Overflowing colours are scaled back to
+  max-channel 1 and desaturated toward white by their overflow (`highlightPower`), so
+  cores go white-hot through their own hue. `RT_scene` is ≤ 1 for flames; generated
+  presets use `effects.tonemap: 'none'`. `vibrancy = 1` applies gamma to luminance only.
 - **Progressive accumulation:** `Pipeline` keeps `RT_accum` alive across frames,
   accumulating batches until `preset.flame.sampleBudget` is reached. An FNV-1a
   `_flameDirtyKey` (over `renderer + seed + flame + view`) triggers a silent reset
@@ -163,9 +173,12 @@ GLSL is imported as strings through `vite-plugin-glsl`. Top-level fragment shade
 `fullscreen.vert` `#include` reusable modules from `core/` (`mandelbrot`, `julia`,
 `burningShip`, `complex`, `escape`, `coloring`, `warp`) and `palettes.glsl`. Palette data
 is mirrored in `palettes.ts` so TypeScript and GLSL stay in sync. The flame path adds a
-**256-entry LUT palette** route: `FlamePass` bakes either an IQ-cosine palette or an
-Apophysis cmap palette (`src/flame/cmapPalettes.ts`) into a 256×1 RGB texture sampled by
-`flameAccum.frag`, so both palette families share one sampler (spec Open Question #3).
+**256-entry LUT palette** route: `FlamePass` asks `src/flame/flamePalettes.ts` for the
+768 sRGB bytes of any flame palette — IQ-cosine (baked), Apophysis cmap
+(`cmapPalettes.ts`) or designed gradient (`gradientPalettes.ts`) — and uploads them as
+a 256×1 **`SRGB8_ALPHA8`** texture sampled by `flameAccum.frag`. The GPU linearises on
+sampling, so the histogram accumulates linear light and all three families share one
+sampler.
 
 > Ordering caveat: a uniform must be declared before any `#include` that references it,
 > or compilation fails and golden-image tests time out.
@@ -180,6 +193,40 @@ Apophysis cmap palette (`src/flame/cmapPalettes.ts`) into a 256×1 RGB texture s
 - `presets/builtins.ts` — shipped built-in presets (e.g. "Molten Aurora").
 - `randomizer/` — `seededRandom.ts` (`mulberry32`) + `ranges.ts` (curated parameter
   ranges). Deterministic: the same seed always yields the same non-degenerate image.
+
+## Flame engine — `src/flame/`
+
+Pure TypeScript, no GL. Everything here is deterministic in `(genome, seed)`.
+
+| File | Role |
+| --- | --- |
+| `variations.ts` | The 35 variation formulas. `compileVariations` + `applyCompiled` are the allocation-free hot path (result in `VAR_OUT`); `applyVariations` is the tuple convenience API. Header documents RNG draws per variation. |
+| `chaosGame.ts` | The CPU chaos game: compiles the genome once, then `iterate` / `createChaosIterator` emit `(x, y, colorIndex)` triples. Implements xaos (`Xform.chaos`: one cumulative table per previous xform) and flam3 `finalXform` semantics (plotted point only; the orbit continues pre-final). |
+| `randomizeFlame.ts` | The style-driven generator behind `Generate Flame`: `silk`, `plume`, `fan`, `foam`, `veil` builders; candidate selection; produces genome + composed view. |
+| `flameAnalysis.ts` | Image-space analysis of a small probe: `composeView` (composition score + 16:9 framing) and `autoExposure` (solves `brightness` for a target display level). Pure functions of samples. |
+| `gradientPalettes.ts`, `cmapPalettes.ts`, `flamePalettes.ts` | Palette LUT families and the single lookup over all of them. |
+| `colorBias.ts` | Palette-strip colour biasing for the Flame tab (UI feature). |
+| `tonemapConstants.ts` | `K1_SCALE` and the reference canvas size, shared by the tonemap pass and auto-exposure. |
+
+**How the generator builds structure.** Three of the five styles share one engine, the
+*continuous flow*: a near-identity spiral map `M` plus four of its fractional powers
+(successive powers of the golden ratio). The powers commute, so after a few random steps
+a point sits at `M^e` for a dense set of exponents `e` — a smooth trail instead of a
+dotted one. A flow is therefore a motion blur along its flow lines, and what you feed it
+decides the look: a *point-like* seed ("bud") becomes a hairline strand, a short thick
+sliver ("blade") becomes a tapering vane, a thin line ("comb") re-draws the whole bundle
+in miniature. Independent flows (different hubs, directions, palette slices) are
+combined as **layers** using xaos, so a flow is only ever reached from its own layer.
+`foam` and `veil` are classic nonlinear IFS constructions (a spherical inversion punches
+round apertures; one or two dominant folding variations make overlapping sheets). An
+optional `finalXform` "lens" bends the finished attractor.
+
+**How a seed becomes a preset.** One `mulberry32(seed)` stream makes every structural
+choice in a fixed order. For each of several candidates the real chaos game produces a
+60k-sample probe (seeded independently of the structural stream) and `composeView`
+scores it; the best candidate wins, or the generator falls through to the next style.
+The winner's `brightness` comes from `autoExposure` on a 400k-sample probe of the exact
+stream the renderer will accumulate.
 
 ## Determinism & testing strategy
 

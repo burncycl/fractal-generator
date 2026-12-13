@@ -43,8 +43,9 @@ describe('VARIATION_NAMES', () => {
     }
   });
 
-  it('has exactly 13 entries', () => {
-    expect(VARIATION_NAMES.length).toBe(13);
+  // 13 flame-v2 variations + 22 flame-v3 additions (see tests/variationsV3.test.ts).
+  it('has exactly 35 entries', () => {
+    expect(VARIATION_NAMES.length).toBe(35);
   });
 });
 

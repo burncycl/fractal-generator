@@ -11,8 +11,7 @@
 import type { FlamePaletteName } from '../../app/preset.js';
 import type { RenderTarget } from '../RenderTarget.js';
 import { compileProgram } from '../glUtils.js';
-import { PALETTES } from '../../shaders/palettes.js';
-import { isCmapName, getCmapBytes } from '../../flame/cmapPalettes.js';
+import { getFlamePaletteBytes } from '../../flame/flamePalettes.js';
 import flameAccumVert from '../../shaders/flameAccum.vert';
 import flameAccumFrag from '../../shaders/flameAccum.frag';
 
@@ -62,39 +61,30 @@ export class FlamePass {
     this._uPalette  = gl.getUniformLocation(this._program, 'uPalette');
   }
 
-  // Build (or fetch from cache) the 256×1 RGB LUT texture for a palette name.
-  // IQ-cosine palettes are baked into 256 samples; cmap palettes use their raw bytes.
+  // Build (or fetch from cache) the 256×1 RGB LUT texture for a palette name
+  // (any family — see flame/flamePalettes.ts).
   private _getPaletteLUT(name: FlamePaletteName): WebGLTexture {
     const cached = this._lutCache.get(name);
     if (cached) return cached;
 
     const { gl } = this;
-    const rgba = new Uint8Array(256 * 4);
-    if (isCmapName(name)) {
-      const bytes = getCmapBytes(name); // 768 bytes (256×RGB)
-      for (let i = 0; i < 256; i++) {
-        rgba[i * 4]     = bytes[i * 3];
-        rgba[i * 4 + 1] = bytes[i * 3 + 1];
-        rgba[i * 4 + 2] = bytes[i * 3 + 2];
-        rgba[i * 4 + 3] = 255;
-      }
-    } else {
-      // Bake the IQ-cosine formula a + b*cos(2π(c*t + d)) into 256 samples.
-      const pal = PALETTES[name as keyof typeof PALETTES];
-      for (let i = 0; i < 256; i++) {
-        const t = i / 255;
-        for (let c = 0; c < 3; c++) {
-          const v = pal.a[c] + pal.b[c] * Math.cos(2 * Math.PI * (pal.c[c] * t + pal.d[c]));
-          rgba[i * 4 + c] = Math.round(Math.min(1, Math.max(0, v)) * 255);
-        }
-        rgba[i * 4 + 3] = 255;
-      }
+    const bytes = getFlamePaletteBytes(name); // 768 bytes (256×RGB, sRGB-encoded)
+    const rgba  = new Uint8Array(256 * 4);
+    for (let i = 0; i < 256; i++) {
+      rgba[i * 4]     = bytes[i * 3];
+      rgba[i * 4 + 1] = bytes[i * 3 + 1];
+      rgba[i * 4 + 2] = bytes[i * 3 + 2];
+      rgba[i * 4 + 3] = 255;
     }
 
     const tex = gl.createTexture();
     if (!tex) throw new Error('gl.createTexture returned null');
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    // SRGB8_ALPHA8: palette bytes are display-referred sRGB; the GPU linearises
+    // on sampling, so the histogram accumulates linear light and the final sRGB
+    // encode (PresentPass) reproduces the palette colour instead of a washed-out
+    // version of it (flame-v2 treated the bytes as linear → pastel output).
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);

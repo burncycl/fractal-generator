@@ -141,8 +141,8 @@ for (const seed of QUALITY_SEEDS) {
 // ---------------------------------------------------------------------------
 
 // Reduced budget for CI speed: 1M samples at the 400×300 harness size ≈ 8
-// samples/pixel — representative of the live density regime (30M at 1080p
-// ≈ 15/px) while keeping each SwiftShader render a few seconds.
+// samples/pixel — representative of the live density regime (50M at 1080p
+// ≈ 24/px) while keeping each SwiftShader render a few seconds.
 const FLAME_TEST_BUDGET  = 1_000_000;
 const FLAME_QUALITY_SEEDS = [100, 200, 300, 400, 500];
 

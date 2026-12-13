@@ -5,8 +5,8 @@ A browser-based fractal background generator built with TypeScript, Vite, and ra
 ## Features
 
 - **Escape-time fractals:** Mandelbrot and Julia (Burning Ship is fully renderable via imported preset; hidden from the MVP UI dropdown)
-- **Fractal flames (flame-v2):** IFS chaos game with 13 nonlinear variations (spherical, swirl, polar, juliascope, handkerchief, disc, eyefish, bubble, and more); flam3-style **adaptive-kernel density estimation** (smooth, grain-free membranes); **absolute log-density tonemap** (white-clipping filament cores, saturated palette midtones); Apophysis-style **auto-framing** (the attractor fills the frame); progressive accumulation across frames (30M-sample default budget). Click **`Generate Flame`** for a one-shot polished, seed-reproducible result. Target quality is pinned by the curated references in `tests/quality-refs/` (see its README).
-- **Coloring:** Smooth-iteration and distance-estimate modes; 11 IQ cosine palettes (`spectral`, `neon`, `aurora`, `fire`, `ice`, `monochrome`, `cyberpunk`, `deep-space`, `pastel`, `high-contrast`, `aurora-fire`). Flames additionally use a **256-entry Apophysis cmap LUT palette** path (a curated, hue-diverse subset of the bundled flam3/Apophysis color maps) for reference-matching color richness; the `Generate Flame` randomizer draws from these.
+- **Fractal flames (flame-v3):** IFS chaos game with 35 variations, flam3 **xaos** (per-transform transition weights) and a flam3-style final transform; **scatter-form density estimation** (hairline filaments stay sharp, sparse regions diffuse to smooth gossamer); **display-referred log-density tonemap** with hue-preserving highlights (saturated midtones, white-hot cores); progressive accumulation across frames (50M-sample default budget). Click **`Generate Flame`** for a one-shot, seed-reproducible result in one of five styles — `silk` (strand bundles), `plume` (feathered blades), `fan` (rays), `foam` (membranes with apertures), `veil` (folded translucent sheets) — automatically framed to fill the canvas and auto-exposed. Target quality is described in `tests/quality-refs/` (see its README).
+- **Coloring:** Smooth-iteration and distance-estimate modes; 11 IQ cosine palettes (`spectral`, `neon`, `aurora`, `fire`, `ice`, `monochrome`, `cyberpunk`, `deep-space`, `pastel`, `high-contrast`, `aurora-fire`). Flames use a **256-entry LUT palette** path with two extra families: 18 designed two- and three-hue **gradient palettes** (`grad-frost`, `grad-blue-gold`, `grad-phoenix`, …) that `Generate Flame` draws from, and a curated subset of the **Apophysis cmap** color maps (`cmap-<n>`) for saved and imported presets. A flame renders in exactly the colors its palette strip shows.
 - **Effects:** Domain warp, separable Gaussian bloom (multi-pass), grade (contrast / brightness / gamma), vignette, deterministic seeded grain, ACES / Reinhard / no-op tonemapping
 - **Pipeline:** Explicit multi-pass — `FractalPass` (or `FlamePass` → `FlameDePass` → `FlameTonemapPass`) → Bloom prefilter → Bloom blur (ping-pong) → Grade → Present (NxN SSAA downsample + sRGB encode)
 - **Animation:** Time-driven warp movement and palette drift, cleanly frozen when disabled
@@ -103,7 +103,7 @@ Presets are versioned JSON objects (`FractalPreset`, schema version 3). They cap
 - **Save / Load:** persisted to `localStorage` via the preset panel.
 - **Import / Export:** load a `.json` file from disk or save the current preset as `.json`.
 - **Randomize:** generates a new seeded escape-time preset deterministically from `mulberry32(seed)`. The same seed always produces the same image.
-- **Generate Flame:** generates a polished fractal-flame preset using the same seeded `mulberry32` stream and Apophysis-ported heuristics. The same seed always yields the same flame. An anti-degenerate gate (Apophysis `BlowsUp`) rejects collapsed or blown-out orbits before displaying.
+- **Generate Flame:** generates a fractal-flame preset from a seeded `mulberry32` stream. The seed picks a style and palette, builds several candidate genomes, scores each on a small probe render (coverage, fine detail, how "drawn" rather than dusty it looks), keeps the best, then frames and exposes it. The same seed always yields the same flame. Collapsed, unbounded or featureless candidates are rejected before anything is displayed.
 - **Built-in presets:** three built-ins are shipped, including "Molten Aurora" (uses the `aurora-fire` palette).
 
 When exporting an image you can optionally check **"Also save preset (.json)"** to download a sidecar JSON alongside the PNG/WebP. The sidecar round-trips through `loadPreset` identically to a manually exported preset.
@@ -122,6 +122,13 @@ The fractal-flame renderer runs the IFS chaos game **on the CPU** (deterministic
 - **No cross-GPU float nondeterminism:** a GPU-side chaos game (transform feedback) would require a GPU PRNG whose output varies between drivers, breaking golden tests.
 
 A WebGPU compute backend with atomic histogram accumulation (the original Phase 14 design) remains a future optimization. When it lands it will need its own determinism story before replacing the CPU path in the golden harness.
+
+The histogram then passes through two flame-specific shaders before the shared bloom / grade / present passes:
+
+- **Density estimation** (`flameDe.frag`): flam3's estimator, where every histogram cell is spread by a kernel that narrows as that cell's own density rises. Dense filaments are left alone; lone samples are diffused. The result is cached and only recomputed when the histogram changes.
+- **Tonemap** (`flameTonemap.frag`): `brightness × ln(1 + density / samplesPerPixel)`, shaped by `gamma`, multiplies the palette color. Palettes are stored as sRGB and linearised on the GPU, so `gamma` shapes the displayed density ramp exactly as it does in flam3/Apophysis. Over-exposed colors roll off toward white through their own hue.
+
+Flame genome fields beyond the flam3 basics: `xforms[].chaos` (xaos row), `finalXform` (applied to plotted points only), `highlightPower`, and `deRadius` / `deCurve` / `deMinRadius` for the estimator. All are optional; presets saved by earlier versions still load.
 
 ## Roadmap / WebGPU path
 

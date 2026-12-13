@@ -115,11 +115,21 @@ test('Phase 7(c): uTime drives palette drift — different timeSample → differ
 // Flame determinism tests (spec Phase 9)
 // ---------------------------------------------------------------------------
 
+// Flame golden coverage has two halves:
+//   • fixtures/flame-seed7-membrane.json, flame-seed13-lace.json — *flame-v2*
+//     genomes frozen as JSON (random-soup xforms, cmap palettes, no xaos, no
+//     highlightPower). They pin that presets saved before flame-v3 still load
+//     and render through the current pipeline (run by the fixtures loop above).
+//   • the generated presets below — flame-v3 genomes straight from the
+//     generator, with styles forced so both the layered-flow path (xaos rows,
+//     finalXform lens, gradient palette) and the classic nonlinear path are
+//     rendered regardless of which style a seed happens to draw.
+//
 // Base flame preset: fixed seed, small sampleBudget for fast golden renders.
 const FLAME_BASE = (() => {
-  const p = randomizeFlamePreset(7);
+  const p = randomizeFlamePreset(7, { style: 'silk' });
   p.flame!.sampleBudget = 200_000;
-  p.name = 'flame-seed7-membrane';
+  p.name = 'flame-v3-silk';
   return p;
 })();
 
@@ -132,14 +142,14 @@ test('flame: same (genome, seed) renders byte-identically across two calls (G4)'
 test('flame: different seed produces different render output', async ({ page }) => {
   const p1 = { ...FLAME_BASE, seed: 7 };
   // Build a second flame genome from a different seed so the genome is different too.
-  const p2 = (() => { const p = randomizeFlamePreset(13); p.flame!.sampleBudget = 200_000; return p; })();
+  const p2 = (() => { const p = randomizeFlamePreset(13, { style: 'foam' }); p.flame!.sampleBudget = 200_000; return p; })();
   const bytes1 = await captureRender(page, p1);
   const bytes2 = await captureRender(page, p2);
   const different = Array.from(bytes1).some((b, i) => b !== bytes2[i]);
   expect(different, 'Different flame seeds must produce different render output').toBe(true);
 });
 
-test('flame: golden fixture flame-seed7-membrane is byte-stable', async ({ page }) => {
+test('flame: generated flame-v3 silk preset matches its golden reference', async ({ page }) => {
   const hash     = hashPreset(FLAME_BASE);
   const pngBytes = await captureRender(page, FLAME_BASE);
   const { passed, mismatchedFraction } = compareToRef(pngBytes, hash);
@@ -149,11 +159,11 @@ test('flame: golden fixture flame-seed7-membrane is byte-stable', async ({ page 
   ).toBe(true);
 });
 
-test('flame: golden fixture flame-seed13-lace is byte-stable', async ({ page }) => {
+test('flame: generated flame-v3 foam preset matches its golden reference', async ({ page }) => {
   const lacePreset = (() => {
-    const p = randomizeFlamePreset(13);
+    const p = randomizeFlamePreset(13, { style: 'foam' });
     p.flame!.sampleBudget = 200_000;
-    p.name = 'flame-seed13-lace';
+    p.name = 'flame-v3-foam';
     return p;
   })();
   const hash     = hashPreset(lacePreset);

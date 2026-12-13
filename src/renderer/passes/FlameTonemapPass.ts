@@ -1,17 +1,18 @@
 // FlameTonemapPass — flam3 absolute log-density tonemap: RT_accum(DE) → RT_scene.
-// flame-v2: scale is absolute in samples-per-pixel (spp) — no global-max
-// normalisation, so dense cores clip to white exactly as flam3 does.
+// The scale is absolute in samples-per-pixel (spp) — no global-max normalisation —
+// and display-referred with hue-preserving highlights (see flameTonemap.frag).
 
 import type { FlameGenome } from '../../app/preset.js';
 import type { RenderTarget } from '../RenderTarget.js';
 import { compileProgram, createQuadVAO, uploadUniforms } from '../glUtils.js';
 import fullscreenVert from '../../shaders/fullscreen.vert';
 import flameTonemapFrag from '../../shaders/flameTonemap.frag';
+import { K1_SCALE } from '../../flame/tonemapConstants.js';
 
-// Maps genome.brightness to the flam3 k1 factor. Calibrated against the
-// tests/quality-refs targets: an average-density pixel (d = spp) lands at
-// lum = brightness * K1_SCALE * ln(2).
-const K1_SCALE = 0.25;
+
+// flam3 highlight_power used when the genome omits it: over-exposed colours
+// lose saturation in proportion to their overflow (1 = linear roll-off to white).
+export const DEFAULT_HIGHLIGHT_POWER = 1.0;
 
 export class FlameTonemapPass {
   private readonly _program: WebGLProgram;
@@ -49,6 +50,7 @@ export class FlameTonemapPass {
       uGamma:          genome.gamma,
       uGammaThreshold: genome.gammaThreshold,
       uVibrancy:       genome.vibrancy,
+      uHighlightPower: genome.highlightPower ?? DEFAULT_HIGHLIGHT_POWER,
     });
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

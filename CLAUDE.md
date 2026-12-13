@@ -55,10 +55,31 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
   WebGPU compute), keep the CPU path as the golden baseline and add the GPU path only as
   a non-golden fast-preview mode — do not replace the CPU path in the harness.
 - **Flame accumulation state is renderer-private.** `RT_accum`, `RT_accumDE`,
-  `_flameIterator`, `_flameAccumCount`, and `_flameDirtyKey` live inside `Pipeline` only.
+  `_flameIterator`, `_flameAccumCount`, `_flameDirtyKey`, and the DE-cache fields
+  `_flameDeCount` / `_flameFramesSinceDe` live inside `Pipeline` only.
   The `Renderer` interface and `RuntimeState` are unchanged — do not add port methods or
   runtime fields for flame progress, reset, or sample counts. Reset is driven by the
   FNV-1a dirty-key check inside `Pipeline.render()` each frame.
+- **Flame colour is display-referred — don't "fix" the gamma.** Palette LUTs are sRGB
+  bytes uploaded as `SRGB8_ALPHA8` (linearised on sampling); `flameTonemap.frag` converts
+  its brightness factor to linear light (`L^2.2`) so the displayed colour is
+  `palette_sRGB × L`, as in flam3. Accumulating palette bytes as linear, or dropping the
+  `L^2.2`, brings back the washed-out pastel look. Generated flames use
+  `effects.tonemap: 'none'` — a filmic curve on top only desaturates them.
+- **Density estimation is scatter-form — size the kernel from the *source* cell.**
+  `flameDe.frag` gives each neighbour its own kernel radius. Sizing it from the
+  destination pixel fattens every filament. Don't reintroduce a non-zero `deMinRadius`
+  to hide speckle; raise the sample count instead.
+- **A continuous flow is a motion blur.** In `randomizeFlame.ts`, anything fed to a
+  golden-power flow is smeared along its flow lines: only point-like seeds stay sharp.
+  Large "replicator" xforms on a flow produce fog, not feathers.
+- **Generator probes must not touch the structural rng stream.** `randomizeFlame.ts`
+  draws all structure from one `mulberry32(seed)` stream; probes call
+  `chaosGame.iterate` with seeds *derived* from `seed`. Drawing a probe from the
+  structural stream would make every seed's genome depend on probe sizes.
+- **Two flame golden fixtures are deliberately old.** `tests/golden/fixtures/flame-seed*.json`
+  are flame-v2 genomes kept to prove saved presets still load and render; the
+  flame-v3 generator is covered by the generated presets in `golden.spec.ts`.
 
 ## Spec & Review Workflow
 

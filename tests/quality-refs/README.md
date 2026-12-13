@@ -32,7 +32,7 @@ fills the image; no small structure floating on black).
    (luminanceContrast, edgeDensity, meanLuminance) from these images and gates
    randomized renders against `0.35 ×` the weakest reference. Colorfulness is
    logged, not gated.
-2. **Visual calibration** of the flame renderer (flame-v2, 2026-07-05): renders of
+2. **Visual calibration** of the flame renderer (first done for flame-v2, 2026-07-05): renders of
    `randomizeFlamePreset(seed)` are eyeballed against these refs when tuning
    DE radius/curve, brightness/`K1_SCALE`, sample budget, and auto-framing. Use the
    dev-only `window.__renderToPngSized(preset, w, h, ssaa)` hook (exposed by
@@ -42,5 +42,36 @@ fills the image; no small structure floating on black).
 
 If you replace or add references, update the table above, re-derive the floors
 (they are computed at test time — no code change needed), and re-run the visual
-calibration for the flame defaults in `src/flame/randomizeFlame.ts`
-(`RENDER_DEFAULTS`, `SAMPLE_BUDGET`, `FRAME_*`).
+calibration for the flame generator in `src/flame/randomizeFlame.ts`
+(`STYLE_WEIGHTS`, `STYLE_GAMMA`, `EXPOSE_TARGET` / `EXPOSE_PCT`, the per-style
+builders) and the scoring terms in `src/flame/flameAnalysis.ts`.
+
+## The flame-v3 reference set (not checked in)
+
+On 2026-12-12 the project owner supplied a second, larger target set: fifteen
+Apophysis flame backgrounds (1920×1200 wallpapers) kept **outside the repo** at
+`~/fractal-examples/backgrounds/`. They are third-party artwork, so they are not
+committed here; this table records what each one pins so the calibration can be
+repeated by anyone who has the folder. (A sixteenth file in that folder,
+`synapse11600.bmp`, is a 3D render, not a flame — out of scope.)
+
+| Reference | Look | Generator style / palette it drove |
+| --- | --- | --- |
+| `satin-ends`, `bad-hair-day`, `strelitzia` | Bundles of fine, separate strands sweeping along curves; colour runs along and across the bundle | `silk` · `grad-satin`, `grad-hair`, `grad-strelitzia` |
+| `phoenix`, `creeping-frost`, `ariel` | Tapering feathered blades / vanes fanning from a hub | `plume` · `grad-phoenix`, `grad-frost`, `grad-ariel` |
+| `auroras-fan` | Discrete straight rays with cross-hatched webbing | `fan` · `grad-aurora-fan` |
+| `aperture`, `apparition`, `devilfish`, `jet-stream` | Translucent membranes pierced by round/elliptic holes with bright rims | `foam` · `grad-aperture`, `grad-devilfish`, `grad-jet-stream` |
+| `cipher`, `reprise`, `colourwheel`, `alien-receiver` | Overlapping smooth veils, spirals, starburst cores | `veil` · `grad-cobalt`, `grad-blue-gold`, `grad-colourwheel`, `grad-receiver` |
+
+What they have in common, and what the renderer was changed to deliver
+(spec: flame-v3 addendum): saturated two- or three-hue colour with white only
+in the hottest cores; hairline filaments that stay crisp next to smooth,
+grain-free gossamer; and compositions that run off the frame edges rather than
+floating as a small object on black.
+
+To re-run the visual calibration, start `npm run dev` and drive the dev-only
+`window.__renderToPngSized(preset, w, h, ssaa)` hook from a Playwright page with
+`randomizeFlamePreset(seed, { style })` for a dozen seeds per style; tile the
+results into a contact sheet and compare by eye against the folder above.
+Judge at 1:1 as well as in thumbnails — crispness and grain only show at full
+size.

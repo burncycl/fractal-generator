@@ -8,13 +8,23 @@ export type PaletteName =
 // Apophysis cmap LUT palettes (flame-only). `cmap-<original-index>`; runtime-validated
 // against the actual curated set in src/flame/cmapPalettes.ts.
 export type CmapName = `cmap-${number}`;
-// A flame genome may use either an IQ-cosine palette or an Apophysis cmap LUT palette.
-export type FlamePaletteName = PaletteName | CmapName;
+// Hand-designed gradient LUT palettes (flame-only, flame-v3). `grad-<name>`;
+// runtime-validated against the set in src/flame/gradientPalettes.ts.
+export type GradientName = `grad-${string}`;
+// A flame genome may use an IQ-cosine palette, an Apophysis cmap LUT palette, or a
+// designed gradient palette.
+export type FlamePaletteName = PaletteName | CmapName | GradientName;
 
 export type VariationName =
   | 'linear' | 'sinusoidal' | 'spherical' | 'swirl' | 'horseshoe'
   | 'polar' | 'disc' | 'hyperbolic' | 'eyefish' | 'bubble'
-  | 'handkerchief' | 'exponential' | 'juliascope';
+  | 'handkerchief' | 'exponential' | 'juliascope'
+  // flame-v3 additions (src/flame/variations.ts)
+  | 'julian' | 'curl' | 'gaussian_blur' | 'blur' | 'square'
+  | 'cylinder' | 'spiral' | 'diamond' | 'heart' | 'ex'
+  | 'bent' | 'fisheye' | 'cosine' | 'tangent' | 'power'
+  | 'cross' | 'pdj' | 'waves2' | 'elliptic' | 'radial_blur'
+  | 'hemisphere' | 'foci';
 
 export type VariationParams = Record<string, number>;
 
@@ -31,6 +41,10 @@ export type Xform = {
   coefs: [number, number, number, number, number, number];
   post?: [number, number, number, number, number, number];
   variations: VariationEntry[];
+  // flam3 "xaos": relative multipliers on the weights of the xform chosen *next*
+  // (index j → xforms[j]; missing entries = 1). Absent → plain weights. Lets a
+  // genome hold several independent sub-systems (layers) in one flame.
+  chaos?: number[];
 };
 
 export type FlameGenome = {
@@ -42,6 +56,9 @@ export type FlameGenome = {
   gammaThreshold: number;
   vibrancy: number;
   sampleBudget: number;
+  // flam3 highlight_power: how fast over-exposed colours desaturate toward white
+  // (hue-preserving clip). Absent → renderer default (FlameTonemapPass).
+  highlightPower?: number;
   symmetry?: number;
   // Density-estimation filter (flam3 estimator_radius / estimator_curve /
   // estimator_minimum). Absent → renderer defaults (DE_DEFAULTS in FlameDePass).
