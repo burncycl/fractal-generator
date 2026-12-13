@@ -1,5 +1,9 @@
 # Fractal Background Generator
 
+![A gold and silver fractal flame made with the Fractal Background Generator](public/og-image.jpg)
+
+Created by [BuRnCycL](https://github.com/burncycl/fractal-generator)
+
 A browser-based fractal background generator built with TypeScript, Vite, and raw WebGL2 (no Three.js). Renders **escape-time fractals** (Mandelbrot / Julia) and **fractal flames** (Electric Sheep / Apophysis family: IFS chaos game with nonlinear variations, log-density histogram tonemapping) with IQ cosine palettes, domain warp, bloom, vignette, deterministic seeded grain, and an explicit multi-pass rendering pipeline — all driven by Tweakpane controls and Zod-validated versioned JSON presets.
 
 ## Features
