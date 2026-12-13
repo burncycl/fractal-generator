@@ -57,9 +57,13 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
 - **Flame accumulation state is renderer-private.** `RT_accum`, `RT_accumDE`,
   `_flameIterator`, `_flameAccumCount`, `_flameDirtyKey`, and the DE-cache fields
   `_flameDeCount` / `_flameFramesSinceDe` live inside `Pipeline` only.
-  The `Renderer` interface and `RuntimeState` are unchanged — do not add port methods or
-  runtime fields for flame progress, reset, or sample counts. Reset is driven by the
-  FNV-1a dirty-key check inside `Pipeline.render()` each frame.
+  `RuntimeState` is unchanged — do not add runtime fields for flame progress, reset, or
+  sample counts, and do not add port methods that reset, steer, or expose counts. Reset is
+  driven by the FNV-1a dirty-key check inside `Pipeline.render()` each frame.
+  **One exception (owner-approved 2026-12-12):** `Renderer.getRenderProgress()` is a
+  read-only query returning only `{ phase, fraction }` for the progress indicator. Keep it
+  that coarse; the app reads it once per frame in `App._onFrame` and must not copy it into
+  the `Store` (it changes almost every frame — see "Subscribers fire on every change").
 - **Flame colour is display-referred — don't "fix" the gamma.** Palette LUTs are sRGB
   bytes uploaded as `SRGB8_ALPHA8` (linearised on sampling); `flameTonemap.frag` converts
   its brightness factor to linear light (`L^2.2`) so the displayed colour is
@@ -77,9 +81,80 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
   draws all structure from one `mulberry32(seed)` stream; probes call
   `chaosGame.iterate` with seeds *derived* from `seed`. Drawing a probe from the
   structural stream would make every seed's genome depend on probe sizes.
+- **Hue/saturation must stay a no-op at neutral.** `color.hueShift` / `color.saturation`
+  are optional and absent by default; `grade.frag` skips the trim entirely at `0` / `1`.
+  Don't add them to `DEFAULT_PRESET` (golden refs are keyed by `hashPreset`) and don't
+  remove the neutral branch (every golden would shift by rounding).
+- **Escape-time colour is `fract(count × gradientScale + offset)`.** A scale near 1 is a
+  full palette cycle per iteration band — confetti on any deep view. `generateFractal.ts`
+  derives the scale from its probe; the panel edits it as log₁₀. Don't "simplify" either
+  back to a linear 0.1–5 range.
+- **Controls exist twice (Simple and Advanced) on one proxy.** After an edit `controls.ts`
+  refreshes the pane under a `refreshing` guard; without the guard the twin's refresh
+  re-enters `pushPreset`. Log-edited fields (zoom, band density) keep the stored value
+  when the slider has not moved — a log10/pow round trip otherwise nudges `view.zoom` by
+  an ulp and restarts flame accumulation when an unrelated slider is touched.
+- **`generateFractal.ts` draws from one `mulberry32(seed)` stream in a fixed order.**
+  Adding, removing or reordering a draw changes every seed's image.
 - **Two flame golden fixtures are deliberately old.** `tests/golden/fixtures/flame-seed*.json`
   are flame-v2 genomes kept to prove saved presets still load and render; the
   flame-v3 generator is covered by the generated presets in `golden.spec.ts`.
+- **Families are a generator setting, never image state.** Both generators take
+  `{ style }` / `{ styles: [...] }`; every shipped family is in the default draw with
+  weights within 2× of each other (owner decision: a plain Generate is random across all
+  of them). Don't add an opt-in-only family, don't add a style field to the preset, and
+  don't put the selection in `RuntimeState` or the `Store` — it lives behind the
+  `GeneratorSettingsStore` port. `opts.style` and `opts.styles` spend the same structural
+  draw, so a seed's image for a family does not depend on how the family was selected.
+- **A generated image's name is `${family label} #${seed}` and that is load-bearing.**
+  `src/ui/familyCaption.ts` reads the family back out of the name (so it is right after a
+  reload or Open Design), and the end-to-end family tests read it from the design file.
+  Renaming a label changes what older designs show; keep `Flame #…` for the fallback genome.
+- **An empty family selection is allowed but never stored.** The picker can be cleared
+  (the Generate button greys out until one is chosen); `presetPanel.ts` skips the save for
+  an empty selection so a reload cannot open on a dead button. "All" is stored as `null`,
+  so families added later are included automatically.
+- **`localStorage` is touched by exactly two adapters** (`localStoragePresetStore`,
+  `localStorageGeneratorSettingsStore`). Anything read back from it is untrusted: designs go
+  through `loadPreset`, settings through `parseGeneratorSettings` (which can only widen a
+  selection toward "every family").
+- **The About text is static HTML and is tested against the code.** `index.html` holds the
+  app's description (the `<dialog id="about-dialog">`, the meta tags, the JSON-LD block);
+  `src/ui/about.ts` only opens and closes it. `tests/discoverability.test.ts` fails if a
+  family label is missing from that text — when you add or rename a family, update
+  `index.html` too. Don't move the text into script: crawlers and the no-WebGL path need it.
+- **A blocking job must let its notice paint first.** `Download Image` shows its "this can
+  take a few moments" notice and then awaits two frames through the `Clock` port
+  (`afterNextPaint` in `presetPanel.ts`) before rendering. Remove the wait and the notice
+  only appears after the freeze it was meant to explain (pinned by `download.spec.ts`).
+- **`pane.refresh()` writes constrained values back into the bound proxies.** Tweakpane
+  clamps and step-snaps on refresh; `refreshPane` in `controls.ts` re-syncs the proxies from
+  the store afterwards. Without that, editing any control rewrites every slider-bound field
+  (centre, zoom, rotation, …) to its snapped value. It was intermittent — the once-a-second
+  fps store write usually re-synced first — so it survived a manual check. Don't remove it.
+- **Every optional colour field must be carried by `buildPreset` in `controls.ts`**, or the
+  next slider edit silently drops it from the design.
+- **Escape-time shading fields are a strict no-op when absent.** `color.paletteSpace`,
+  `paletteWrap`, `edgeWidth`, `halo`, `stripeDensity`, `stripeAmount` are optional and
+  absent by default; a preset without them takes the original escape loops and `fract()`
+  byte for byte (every escape-time golden depends on it). Designed palettes
+  (`midnight-gold`, `ember`, …) are display-referred and not periodic: use them only with
+  `paletteSpace: 'display'` and `paletteWrap: 'mirror'`. `randomizePreset` draws from
+  `CLASSIC_PALETTE_NAMES` so adding a palette cannot change its seeds.
+- **`escapeDe` in `generateFractal.ts` is the CPU twin of `shadedOrbit`** (`core/stripes.glsl`
+  + `boundaryShade` in `core/coloring.glsl`): the `DZ_LIMIT` of 1e18, the edge ramp and the
+  1080-line reference must stay in step, or the generator scores a picture the shader does
+  not draw. The distance estimate assumes no warp: generated fractals keep `warp: 0`,
+  `grain: 0` and zoom ≤ 2500.
+- **Flame styles: symmetry comes from rotated copies of the seeds on a flow that commutes
+  with rotation** (Rosette), not from one rotation xform or `genome.symmetry`. Rosette is
+  capped at 96 xforms. Aurora is exposed at the 72nd percentile with its colours moved to
+  the brightest 40% of the palette; Nebula has its own composition scorer and no inversions
+  or spirals in its wisp pool (the default score rejects every cloud). Adding a style
+  changes what every unforced seed produces — regenerate only the generated-flame goldens.
+- **`dist/` and `node_modules/` must stay owned by the normal user.** Building or installing
+  with `sudo` leaves root-owned files that the next `make build` / `npm install` cannot
+  replace. Only the service restart in `make deploy` needs sudo.
 
 ## Spec & Review Workflow
 

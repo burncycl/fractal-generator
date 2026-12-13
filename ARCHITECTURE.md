@@ -44,11 +44,12 @@ The single bootstrap point and the **only** place that calls `getContext('webgl2
 | File | Role |
 | --- | --- |
 | `App.ts` | Orchestrates the four ports. Owns the frame loop, resize observer, drag-to-pan handlers, FPS counter, and the animation clock (`simTime`). Never touches `gl`/`localStorage`/`raf` directly. |
-| `ports.ts` | Port interfaces: `PresetStore`, `Exporter`, `Clock`, plus `ExportSizeError`. |
+| `ports.ts` | Port interfaces: `PresetStore`, `GeneratorSettingsStore`, `Exporter`, `Clock`, plus `ExportSizeError`. |
+| `generatorSettings.ts` | Pure. The user's generator preferences — which families each Generate button may draw from (`null` = all) — with `parseGeneratorSettings` for untrusted storage. Never part of a `FractalPreset` or `RuntimeState`. |
 | `store.ts` | `Store` — typed pub/sub over `{ preset, runtime }` with shallow-reference equality (decision **#4**). No notification unless a supplied slice changed by reference. |
 | `runtime.ts` | `RuntimeState` (never serialized) + pure drag state transitions (`computeDragStart`/`computeDragEnd`/`effectiveSsaa`), unit-testable in Node. |
 | `preset.ts` | `FractalPreset` types + `DEFAULT_PRESET`. The serializable image state. |
-| `adapters/` | Concrete port implementations: `localStoragePresetStore`, `fileDownload`, `rafClock`, and `noop*` test/fallback stubs. |
+| `adapters/` | Concrete port implementations: `localStoragePresetStore` and `localStorageGeneratorSettingsStore` (the only two files that touch `localStorage`), `fileDownload`, `rafClock`, and `noop*` test/fallback stubs. |
 
 ### State model: Preset vs Runtime
 
@@ -70,6 +71,10 @@ Keeping these separate is a hard rule — runtime fields must never leak into a 
 `App._onFrame(dt)` runs each `Clock` tick: updates the FPS sample, advances `simTime`
 by `clampedDt * speed` only when `animation.enabled` (dt clamped to ≤ 1/30 so a stalled
 tab can't jump), and calls `renderer.renderFrame(preset, { ...runtime, simTime })`.
+It then passes `renderer.getRenderProgress()` to the progress indicator
+(`src/ui/progressIndicator.ts`). Progress deliberately bypasses the `Store` — it
+changes almost every frame — and the indicator touches the DOM only when the shown
+whole-percent value or phase changes.
 
 Drag-to-pan (decision **#8**): on `mousedown` the view enters a degraded preview
 (`previewScale 0.5`, capped iterations, bloom off, SSAA forced to 1) for responsiveness;
@@ -91,6 +96,7 @@ depends only on that interface.
 | `capabilities.ts` | Probes `maxTextureSize`, float render-target precision tier, float-linear filtering, WebP encode. |
 | `ExportService.ts` | `Exporter` adapter: validates size limits, calls `renderToBuffer`, encodes the buffer to a PNG/WebP `Blob`. |
 | `uniforms.ts`, `glUtils.ts` | Uniform packing and low-level GL helpers (program compile, quad, etc.). |
+| `renderProgress.ts` | Pure `flameProgress`: private accumulation counters → the coarse `RenderProgress` the port exposes. No GL. |
 
 ### Render pipeline (fixed pass order)
 
@@ -136,11 +142,20 @@ The scene source is selected by `preset.renderer`:
 - **Progressive accumulation:** `Pipeline` keeps `RT_accum` alive across frames,
   accumulating batches until `preset.flame.sampleBudget` is reached. An FNV-1a
   `_flameDirtyKey` (over `renderer + seed + flame + view`) triggers a silent reset
-  when the preset changes — no new `Renderer`-port methods or `RuntimeState` fields.
+  when the preset changes — no reset method on the `Renderer` port and no
+  `RuntimeState` fields.
+- **Render progress:** the one thing derived from that private state that crosses
+  the port is `Renderer.getRenderProgress()`, a read-only `{ phase, fraction }`
+  (`converging` → `refining` → `done`; escape-time is always `done`). It carries no
+  sample counts. `renderProgress.ts` holds the pure mapping.
 - **Bloom** (prefilter → separable Gaussian blur, ping-pong between A and B) is
   **skipped entirely while dragging**; `GradePass` then receives a null bloom input.
-- **GradePass** composites scene + bloom and applies contrast/brightness/gamma, vignette,
-  tonemap (ACES/Reinhard/none), and deterministic seeded grain.
+- **GradePass** composites scene + bloom and applies contrast/brightness, tonemap
+  (ACES/Reinhard/none), gamma, an optional **hue rotation + saturation** trim
+  (`color.hueShift` / `color.saturation`), vignette, and deterministic seeded grain.
+  The trim is skipped at its neutral values, so presets that do not use it render
+  byte-identically; because it lives here and not in the flame accumulation, changing
+  it on a flame never restarts the render.
 - **PresentPass** downsamples the supersampled buffer (**explicit NxN box-average**, not
   hardware bilinear), encodes sRGB, and writes to the canvas (interactive) or an `rgba8`
   output target (export).
@@ -153,8 +168,9 @@ full iterations, bloom on, `simTime` frozen at `export.timeSample`).
 
 `detectCapabilities` selects the float render-target precision tier
 `rgba32f → rgba16f → rgba8`. If only `rgba8` is available the app still runs and shows a
-dismissible reduced-precision banner (**G6**, **AD-8**). WebP export is only offered when
-encode support is capability-probed (decision **#5**), with a runtime fallback to PNG.
+dismissible reduced-precision banner (**G6**, **AD-8**). Image formats are PNG and JPEG;
+both are universally encodable, so there is no encoder capability probe — a JPEG encode
+that fails at runtime falls back to PNG and the UI says so.
 
 ### Export path
 
@@ -162,9 +178,30 @@ encode support is capability-probed (decision **#5**), with a runtime fallback t
 `min(maxTextureSize, maxRenderbufferSize)` limit (throwing `ExportSizeError`, surfaced as
 a non-blocking UI message) → `WebGL2Renderer.renderToBuffer()` runs the full pipeline into
 fresh supersampled RTs, reads pixels from an `rgba8` output target, and flips rows
-(GL bottom-left origin → top-left, **G7**) → encodes to a `Blob` via `OffscreenCanvas`.
-An optional sidecar `.json` preset can be downloaded alongside the image and round-trips
-identically through `loadPreset`.
+(GL bottom-left origin → top-left, **G7**) → encodes to a PNG or JPEG (`JPEG_QUALITY`
+0.95) `Blob` via `OffscreenCanvas`.
+
+## UI — `src/ui/`
+
+Plain DOM + Tweakpane, driven by the `Store`. Nothing here touches `gl` or `localStorage`.
+
+| File | Role |
+| --- | --- |
+| `controls.ts` | The control panel. **Simple** tab: color (palette picker, hue/saturation/brightness/contrast, and for flames the color-range strip), view, look. **Advanced** tab: every parameter in collapsible folders. Several controls exist on both tabs bound to the same proxy; after an edit the pane is refreshed under a `refreshing` guard so the twin follows without a second store write. Resizable (left-edge grip) with a **Larger panel** toggle. |
+| `presetPanel.ts` | The action bar: `Generate Fractal` / `Generate Flame`, each with a family picker on its right (disabled while no family is enabled); `Save Design` / `Open Design` (the preset as a `.json` file, via `serialize` / `loadPreset`); image size + format + `Download Image`, which shows a "this can take a few moments" notice and waits for it to paint (through the `Clock` port) before the blocking render. Takes `{ exporter, caps, clock, generatorSettings }`. |
+| `progressIndicator.ts` | The render progress pill (see "Frame loop"), just above the family caption. |
+| `familyPicker.ts` | Generic "which families may the generator draw from" control: a button + checklist popover with None / All. Pure DOM, no store access; the caller reads `selected()`. |
+| `familyCaption.ts` | The bottom-left caption naming the family the image landed on ("Flame · Nebula"). `describeFamily` (pure) reads it from the design's name; the DOM is touched only when the name or renderer changes. |
+| `about.ts` | Opens and closes the About modal. The dialog's content is static HTML in `index.html` (the page's crawlable description), wired from `main.ts` before WebGL start-up so it also works when WebGL2 is unavailable. |
+
+**Palette picker.** One swatch per palette: the 11 cosine palettes for escape-time, and
+the gradient + Apophysis + cosine sets for flames. Choosing a flame palette rewrites
+`flame.palette` (restoring the flame's original color coordinates), which changes the
+dirty key and restarts accumulation — the palette is baked into the histogram.
+
+**Session resume.** There is no "save to browser" button. `App` saves the current preset
+through the `PresetStore` port on `pagehide` / when the tab becomes hidden, and restores
+it at startup. It is deliberately not saved on every store change.
 
 ## Shaders — `src/shaders/`
 
@@ -191,8 +228,16 @@ sampler.
 - `schema/migrations.ts` — version upgrade path for older presets (incl. v2→v3, which
   sets `renderer:'shader-fractal'` when absent and never fabricates a flame block).
 - `presets/builtins.ts` — shipped built-in presets (e.g. "Molten Aurora").
-- `randomizer/` — `seededRandom.ts` (`mulberry32`) + `ranges.ts` (curated parameter
-  ranges). Deterministic: the same seed always yields the same non-degenerate image.
+- `randomizer/` — `seededRandom.ts` (`mulberry32`), `ranges.ts` (the original
+  fixed-range randomizer, kept for its tests and the quality-floor specs) and
+  `generateFractal.ts`, the generator behind `Generate Fractal`. It proposes 14 views
+  anchored on slow-escaping points (Mandelbrot) or boundary constants (Julia), evaluates
+  each on a 64×36 CPU probe that mirrors `fractal.frag`'s screen→plane mapping and escape
+  loop, scores them (`scoreView`: interior share, spread of escape counts, per-pixel color
+  noise, structure) and keeps the best. Iterations and `gradientScale` are derived from
+  the probe: the shader colors by `fract(count × scale + offset)`, so a scale near 1 puts
+  a full palette cycle on every iteration band and deep views turn to noise.
+  Deterministic: the same seed always yields the same image.
 
 ## Flame engine — `src/flame/`
 
