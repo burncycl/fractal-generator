@@ -1,6 +1,7 @@
 import type { Store } from '../app/store.js';
 import type { FractalPreset } from '../app/preset.js';
-import type { Exporter, ExportOptions, Clock } from '../app/ports.js';
+import type { Exporter, ExportOptions, Clock, GalleryStore } from '../app/ports.js';
+import { findMatchingSeriesId, type SeriesTracker } from '../app/gallery.js';
 import type { RendererCapabilities } from '../renderer/Renderer.js';
 import { ExportSizeError } from '../app/ports.js';
 import { loadPreset, serialize } from '../schema/migrations.js';
@@ -11,6 +12,8 @@ import { randomizeFlamePreset, FLAME_STYLES, FLAME_STYLE_INFO } from '../flame/r
 import type { GeneratorSettingsStore } from '../app/ports.js';
 import { resolveFamilies, familiesToStore } from '../app/generatorSettings.js';
 import { createFamilyPicker } from './familyPicker.js';
+import { isMobileViewport, detectDeviceExportSize, resolutionPresetsFor } from '../app/viewport.js';
+import { trackMetric } from '../app/metrics.js';
 
 // Action bar (bottom-right). Three jobs, one group of buttons each:
 //   Create  — Generate Fractal / Generate Flame (a new seeded image), each with a
@@ -28,6 +31,8 @@ export type PresetPanelDeps = {
   caps: RendererCapabilities;
   clock: Clock;
   generatorSettings: GeneratorSettingsStore;
+  gallery?: GalleryStore;
+  seriesTracker?: SeriesTracker;
 };
 
 const ACTION_BAR_STYLE_ID = 'fg-action-bar-style';
@@ -39,6 +44,9 @@ const ACTION_BAR_CSS = `
   animation: fg-spin 0.8s linear infinite; will-change: transform;
 }
 @media (prefers-reduced-motion: reduce) { .fg-spinner { animation: none; } }
+@media (max-width: 640px) {
+  #action-bar { left: 8px; right: 8px; max-width: none !important; bottom: 8px !important; }
+}
 `;
 
 function ensureActionBarStyle(): void {
@@ -50,7 +58,7 @@ function ensureActionBarStyle(): void {
 }
 
 export function initPresetPanel(store: Store, deps: PresetPanelDeps): () => void {
-  const { exporter, caps, clock, generatorSettings } = deps;
+  const { exporter, caps, clock, generatorSettings, gallery, seriesTracker } = deps;
   // -----------------------------------------------------------------------
   // Shared styles
   // -----------------------------------------------------------------------
@@ -224,6 +232,8 @@ export function initPresetPanel(store: Store, deps: PresetPanelDeps): () => void
     () => {
       const styles = fractalPicker.selected();
       if (styles.length === 0) return;
+      seriesTracker?.startNew();
+      trackMetric('generate_fractal');
       applyPreset(generateFractalPreset(newSeed(), fractalPicker.isAll() ? {} : { styles }), true);
     },
   );
@@ -257,6 +267,8 @@ export function initPresetPanel(store: Store, deps: PresetPanelDeps): () => void
       }
       const styles = flamePicker.selected();
       if (styles.length === 0) return;
+      seriesTracker?.startNew();
+      trackMetric('generate_flame');
       // Every family enabled = the generator's own draw; otherwise only the chosen ones.
       applyPreset(randomizeFlamePreset(newSeed(), flamePicker.isAll() ? {} : { styles }), true);
     },
@@ -316,6 +328,10 @@ export function initPresetPanel(store: Store, deps: PresetPanelDeps): () => void
       const jsonBlob = new Blob([serialize(preset)], { type: 'application/json' });
       const date = new Date().toISOString().slice(0, 10);
       triggerDownload(jsonBlob, buildFilename(preset, 'json', date));
+      trackMetric('download_design');
+      if (gallery && seriesTracker) {
+        void gallery.submit(seriesTracker.current(), preset);
+      }
     },
   );
 
@@ -331,7 +347,19 @@ export function initPresetPanel(store: Store, deps: PresetPanelDeps): () => void
         if (!file) return;
         file.text().then(text => {
           try {
-            applyPreset(loadPreset(JSON.parse(text) as unknown), false);
+            const loaded = loadPreset(JSON.parse(text) as unknown);
+            const fallbackId = seriesTracker?.startNew();
+            applyPreset(loaded, false);
+            // If this local design already belongs to a gallery series, resume that
+            // series so subsequent downloads continue it (unless the user generated
+            // something else before the lookup finishes).
+            if (gallery && seriesTracker && fallbackId) {
+              void gallery.list().then(list => {
+                if (seriesTracker.current() !== fallbackId) return;
+                const match = findMatchingSeriesId(list, loaded);
+                if (match) seriesTracker.resume(match);
+              }).catch(() => { /* offline: keep fallbackId */ });
+            }
           } catch (e) {
             // Non-blocking error message; current preset is left unchanged (Phase 6).
             const msg = e instanceof Error ? e.message : String(e);
@@ -349,17 +377,19 @@ export function initPresetPanel(store: Store, deps: PresetPanelDeps): () => void
   // Resolution presets + a Custom option. Size/format are backed by
   // preset.export.* (single source of truth); this row and the panel's "Export"
   // folder both edit it through the store and stay in sync (Phase 9, custom flow).
-  const resPresets: [string, string][] = [
-    ['1920×1080', '1920x1080'],
-    ['2560×1440', '2560x1440'],
-    ['3840×2160', '3840x2160'],
-    ['Custom…',   'custom'],
-  ];
+  const coarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(pointer: coarse)').matches
+    : false;
+  const mobile = isMobileViewport(window.innerWidth, window.innerHeight, coarsePointer);
+  const deviceSize = mobile
+    ? detectDeviceExportSize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1)
+    : undefined;
+  const resPresets: [string, string][] = resolutionPresetsFor(mobile, deviceSize);
   const selRes = makeSelect('Image size', resPresets);
 
   // Custom width/height inputs — shown only when "Custom…" is selected.
   const inpW = makeNumInput('Image width', 1, 3840);
-  const inpH = makeNumInput('Image height', 1, 2160);
+  const inpH = makeNumInput('Image height', 1, 3840);
   const customWrap = document.createElement('span');
   Object.assign(customWrap.style, {
     display: 'none', gap: '4px', alignItems: 'center',
@@ -459,6 +489,10 @@ export function initPresetPanel(store: Store, deps: PresetPanelDeps): () => void
 
         const filename = buildFilename(preset, actualFmt, date);
         triggerDownload(blob, filename);
+        trackMetric(actualFmt === 'jpeg' ? 'download_jpeg' : 'download_png');
+        if (gallery && seriesTracker) {
+          void gallery.submit(seriesTracker.current(), preset);
+        }
         showMsg(
           actualFmt !== fmt
             ? `JPEG encoding unavailable — saved as PNG instead: ${filename}`

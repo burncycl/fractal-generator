@@ -1,8 +1,9 @@
 import type { FractalPreset } from './preset.js';
 import type { ExportOptions } from '../renderer/Renderer.js';
 import type { GeneratorSettings } from './generatorSettings.js';
+import type { GallerySeries } from './gallery.js';
 
-export type { FractalPreset, ExportOptions };
+export type { FractalPreset, ExportOptions, GallerySeries };
 
 // Typed error thrown by the Exporter when the requested render size exceeds GPU limits
 // or the 4K cap. The UI catches this and shows a non-blocking message (Phase 9).
@@ -42,4 +43,11 @@ export interface Exporter {
 export interface Clock {
   now(): number;
   onFrame(cb: (dtSeconds: number) => void): () => void;
+}
+
+// GalleryStore — shared community gallery of downloaded designs, grouped into
+// series by Generate run. Adapter: HttpGalleryStore (/api/gallery).
+export interface GalleryStore {
+  list(): Promise<GallerySeries[]>;
+  submit(seriesId: string, preset: FractalPreset): Promise<GallerySeries | null>;
 }

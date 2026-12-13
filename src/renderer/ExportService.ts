@@ -22,9 +22,12 @@ export class ExportService implements Exporter {
       throw new ExportSizeError(`Invalid export SSAA value (${ssaa}); must be ≥ 1.`);
     }
 
-    // 4K hard cap
-    if (width > 3840 || height > 2160) {
-      throw new ExportSizeError('Export size exceeds the 4K (3840×2160) maximum.');
+    // 4K hard cap — orientation-agnostic so both landscape (3840×2160) and
+    // portrait phone wallpapers (up to 2160×3840) are supported.
+    const longSide  = Math.max(width, height);
+    const shortSide = Math.min(width, height);
+    if (longSide > 3840 || shortSide > 2160) {
+      throw new ExportSizeError('Export size exceeds the 4K (3840×2160 or 2160×3840) maximum.');
     }
 
     // GPU size limit — check BEFORE allocating (G7)

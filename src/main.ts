@@ -3,6 +3,7 @@ import { WebGL2Renderer } from './renderer/backends/WebGL2Renderer.js';
 import { App } from './app/App.js';
 import { LocalStoragePresetStore } from './app/adapters/localStoragePresetStore.js';
 import { LocalStorageGeneratorSettingsStore } from './app/adapters/localStorageGeneratorSettingsStore.js';
+import { HttpGalleryStore } from './app/adapters/httpGalleryStore.js';
 import { ExportService } from './renderer/ExportService.js';
 import { RafClock } from './app/adapters/rafClock.js';
 import { initAbout } from './ui/about.js';
@@ -48,7 +49,8 @@ if (!gl) {
   const clock       = new RafClock();
 
   const generatorSettings = new LocalStorageGeneratorSettingsStore();
+  const gallery           = new HttpGalleryStore();
 
-  const app = new App(canvas, { renderer, presetStore, generatorSettings, exporter, clock });
+  const app = new App(canvas, { renderer, presetStore, generatorSettings, exporter, clock, gallery });
   await app.init();
 }

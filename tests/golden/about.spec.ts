@@ -105,6 +105,45 @@ test('about: the app behind is untouched by opening and closing it', async ({ pa
   expect((await picture()).equals(before)).toBe(false);
 });
 
+test('mobile layout: About and Gallery buttons stay clear of Controls and canvas locks touch scrolling', async ({ browser }) => {
+  // Fresh mobile browser context (no prior desktop session in localStorage).
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage();
+  try {
+    await page.goto('/');
+    await page.waitForFunction(
+      () => typeof (window as { __renderToPng?: unknown }).__renderToPng === 'function',
+      undefined,
+      { timeout: 30_000 },
+    );
+
+    const aboutBox   = (await aboutButton(page).boundingBox())!;
+    const galleryBox = (await page.locator('#gallery-button').boundingBox())!;
+    const panelBox   = (await page.locator('#controls-panel').boundingBox())!;
+
+    // Controls must sit below the top-left About / Gallery row, never overlapping them.
+    expect(panelBox.y).toBeGreaterThanOrEqual(aboutBox.y + aboutBox.height);
+    expect(panelBox.y).toBeGreaterThanOrEqual(galleryBox.y + galleryBox.height);
+
+    // Canvas and body lock out page scrolling / rubber-banding on touch devices.
+    const styles = await page.evaluate(() => ({
+      canvasTouch: getComputedStyle(document.querySelector('#fractal-canvas')!).touchAction,
+      bodyOverscroll: getComputedStyle(document.body).overscrollBehavior,
+      bodyOverflow: getComputedStyle(document.body).overflow,
+    }));
+    expect(styles.canvasTouch).toBe('none');
+    expect(styles.bodyOverscroll).toBe('none');
+    expect(styles.bodyOverflow).toBe('hidden');
+
+    // Mobile visit defaults Image size to the device's portrait resolution and offers phone presets.
+    const selRes = page.locator('select[aria-label="Image size"]');
+    await expect(selRes).toHaveValue('390x844');
+    await expect(selRes.locator('option[value="1080x2400"]')).toHaveCount(1);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('about: the page head carries the title, description and canonical address', async ({ page }) => {
   await expect(page).toHaveTitle(/Fractal Background Generator/);
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /fractal flame/i);

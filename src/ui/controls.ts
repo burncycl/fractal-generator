@@ -44,7 +44,15 @@ const PANEL_CSS = `
 .fg-controls .tp-tbiv.tp-tbiv-sel .tp-tbiv_t { opacity: 1; }
 .fg-controls_scroll {
   max-height: calc(100vh - 164px); overflow-y: auto; border-radius: 6px;
+  overscroll-behavior: contain; touch-action: pan-y;
   scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.3) transparent;
+}
+@media (max-width: 640px) {
+  .fg-controls {
+    top: 44px; left: 8px; right: 8px; width: auto !important; max-width: none;
+  }
+  .fg-controls_scroll { max-height: calc(100dvh - 200px); }
+  .fg-controls_grip, .fg-controls_size { display: none !important; }
 }
 .fg-controls_grip {
   position: absolute; left: -5px; top: 0; bottom: 0; width: 10px;
@@ -124,7 +132,13 @@ export function initControls(store: Store): () => void {
   host.append(scroll, grip);
   document.body.appendChild(host);
 
-  const pane = new Pane({ title: 'Controls', container: scroll });
+  const pane = new Pane({
+    title: 'Controls',
+    container: scroll,
+    // On narrow mobile viewports, start collapsed so the fractal is visible and
+    // top-left About / Gallery buttons are never covered.
+    expanded: window.innerWidth > 640,
+  });
 
   const p0 = store.get().preset;
   const r0 = store.get().runtime;
@@ -519,7 +533,7 @@ export function initControls(store: Store): () => void {
   }).on('change', pushPreset);
 
   aExport.addBinding(expProxy, 'height', {
-    label: 'Height', min: 360, max: 2160, step: 1,
+    label: 'Height', min: 360, max: 3840, step: 1,
   }).on('change', pushPreset);
 
   aExport.addBinding(expProxy, 'format', {

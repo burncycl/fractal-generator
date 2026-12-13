@@ -1,5 +1,7 @@
 import type { Renderer } from '../renderer/Renderer.js';
-import type { PresetStore, GeneratorSettingsStore, Exporter, Clock } from './ports.js';
+import type { PresetStore, GeneratorSettingsStore, Exporter, Clock, GalleryStore } from './ports.js';
+import { SeriesTracker } from './gallery.js';
+import { isMobileViewport, detectDeviceExportSize } from './viewport.js';
 import type { FractalPreset } from './preset.js';
 import { DEFAULT_PRESET } from './preset.js';
 import { DEFAULT_RUNTIME, computeDragStart, computeDragEnd } from './runtime.js';
@@ -8,6 +10,7 @@ import { initControls } from '../ui/controls.js';
 import { initPresetPanel } from '../ui/presetPanel.js';
 import { initProgressIndicator, type ProgressIndicator } from '../ui/progressIndicator.js';
 import { initFamilyCaption } from '../ui/familyCaption.js';
+import { initGallery } from '../ui/gallery.js';
 
 // Fixed dimensions for the test-only __renderToPng hook (golden harness).
 const GOLDEN_W = 400;
@@ -22,6 +25,7 @@ export class App {
   private _disposePresetPanel:   (() => void) | null = null;
   private _progressIndicator:    ProgressIndicator | null = null;
   private _disposeFamilyCaption: (() => void) | null = null;
+  private _disposeGallery:       (() => void) | null = null;
   private _unsubscribeClock:     (() => void) | null = null;
 
   // Drag-pan state: origin position + complex-plane center at drag start.
@@ -40,6 +44,7 @@ export class App {
       generatorSettings: GeneratorSettingsStore;
       exporter: Exporter;
       clock: Clock;
+      gallery?: GalleryStore;
     },
   ) {}
 
@@ -51,7 +56,16 @@ export class App {
     const caps = renderer.getCapabilities();
 
     // Restore saved preset if available; fall back to DEFAULT_PRESET.
-    const savedPreset = this.deps.presetStore.load() ?? structuredClone(DEFAULT_PRESET);
+    // On a first-time mobile visit, default the export size to the phone's native resolution.
+    let savedPreset = this.deps.presetStore.load();
+    if (!savedPreset) {
+      savedPreset = structuredClone(DEFAULT_PRESET);
+      const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      if (isMobileViewport(window.innerWidth, window.innerHeight, coarse)) {
+        const size = detectDeviceExportSize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
+        savedPreset.export = { ...savedPreset.export, width: size.width, height: size.height };
+      }
+    }
 
     // Create the single store for this session.
     this._store = new Store({
@@ -80,18 +94,27 @@ export class App {
     this._resizeObserver.observe(this.canvas);
 
     // Canvas drag → pan + preview degradation (decision #8).
-    this.canvas.addEventListener('mousedown', this._onMouseDown);
-    this.canvas.addEventListener('mousemove', this._onMouseMove);
-    this.canvas.addEventListener('mouseup',   this._onMouseUp);
-    this.canvas.addEventListener('mouseleave', this._onMouseUp);
+    // Pointer events support both desktop mouse and mobile touch panning.
+    this.canvas.addEventListener('pointerdown',   this._onPointerDown);
+    this.canvas.addEventListener('pointermove',   this._onPointerMove);
+    this.canvas.addEventListener('pointerup',     this._onPointerUp);
+    this.canvas.addEventListener('pointercancel', this._onPointerUp);
     this.canvas.style.cursor = 'grab';
 
-    // Control panel + action bar.
+    // Control panel + action bar + gallery.
+    const seriesTracker = new SeriesTracker();
     this._disposeControls    = initControls(this._store);
     this._disposePresetPanel = initPresetPanel(this._store, {
       exporter: this.deps.exporter, caps, clock,
       generatorSettings: this.deps.generatorSettings,
+      gallery: this.deps.gallery,
+      seriesTracker,
     });
+    if (this.deps.gallery) {
+      this._disposeGallery = initGallery(this._store, {
+        gallery: this.deps.gallery, renderer, caps, clock, seriesTracker,
+      });
+    }
 
     // Resume-where-you-left-off: the current design is saved through the
     // PresetStore port when the page is hidden or closed (there is no manual
@@ -137,14 +160,15 @@ export class App {
     this._disposePresetPanel?.();
     this._progressIndicator?.dispose();
     this._disposeFamilyCaption?.();
+    this._disposeGallery?.();
     window.removeEventListener('pagehide', this._saveSession);
     document.removeEventListener('visibilitychange', this._saveSession);
     this._resizeObserver?.disconnect();
     this.deps.renderer.dispose();
-    this.canvas.removeEventListener('mousedown', this._onMouseDown);
-    this.canvas.removeEventListener('mousemove', this._onMouseMove);
-    this.canvas.removeEventListener('mouseup',   this._onMouseUp);
-    this.canvas.removeEventListener('mouseleave', this._onMouseUp);
+    this.canvas.removeEventListener('pointerdown',   this._onPointerDown);
+    this.canvas.removeEventListener('pointermove',   this._onPointerMove);
+    this.canvas.removeEventListener('pointerup',     this._onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this._onPointerUp);
   }
 
   // ---------------------------------------------------------------------------
@@ -152,7 +176,9 @@ export class App {
   // These are arrow functions so `this` is captured at class-field level.
   // ---------------------------------------------------------------------------
 
-  private _onMouseDown = (e: MouseEvent): void => {
+  private _onPointerDown = (e: PointerEvent): void => {
+    if (!e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const { preset, runtime } = this._store.get();
     this._dragOrigin = {
       x:  e.clientX,
@@ -160,12 +186,13 @@ export class App {
       cx: preset.view.center[0],
       cy: preset.view.center[1],
     };
+    try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     this.canvas.style.cursor = 'grabbing';
     this._store.set({ runtime: computeDragStart(runtime, preset.fractal.iterations) });
   };
 
-  private _onMouseMove = (e: MouseEvent): void => {
-    if (!this._dragOrigin) return;
+  private _onPointerMove = (e: PointerEvent): void => {
+    if (!this._dragOrigin || !e.isPrimary) return;
     const { preset } = this._store.get();
     const H    = Math.max(this.canvas.clientHeight, 1);
     const zoom = preset.view.zoom;
@@ -181,9 +208,10 @@ export class App {
     });
   };
 
-  private _onMouseUp = (): void => {
-    if (!this._dragOrigin) return;
+  private _onPointerUp = (e: PointerEvent): void => {
+    if (!this._dragOrigin || !e.isPrimary) return;
     this._dragOrigin = null;
+    try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* synthetic events */ }
     this.canvas.style.cursor = 'grab';
     const { preset, runtime } = this._store.get();
     this._store.set({ runtime: computeDragEnd(runtime, preset.fractal.iterations) });

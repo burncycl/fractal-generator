@@ -129,6 +129,12 @@ describe('ExportService — encode + JPEG fallback (Phase 9)', () => {
 });
 
 describe('ExportService — size guards (Phase 9)', () => {
+  it('allows portrait phone wallpaper sizes up to 2160×3840', async () => {
+    const svc = new ExportService(makeRenderer());
+    const blob = await svc.export(DEFAULT_PRESET, { ...opts('png'), width: 1170, height: 2532 });
+    expect(blob.type).toBe('image/png');
+  });
+
   it('rejects sizes beyond the 4K cap with ExportSizeError', async () => {
     const svc = new ExportService(makeRenderer());
     await expect(svc.export(DEFAULT_PRESET, { ...opts('png'), width: 5000, height: 3000 }))
