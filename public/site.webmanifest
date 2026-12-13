@@ -1,0 +1,14 @@
+{
+  "name": "Fractal Background Generator",
+  "short_name": "Fractals",
+  "description": "Generate fractal flame and Mandelbrot wallpapers in your browser and download them up to 4K.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#0a0a0f",
+  "categories": ["graphics", "design", "entertainment"],
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -1,0 +1,5 @@
+# Fractal Background Generator — everything here is public.
+User-agent: *
+Allow: /
+
+Sitemap: https://fractal.burncycl.net/sitemap.xml

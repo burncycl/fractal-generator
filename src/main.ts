@@ -5,11 +5,16 @@ import { LocalStoragePresetStore } from './app/adapters/localStoragePresetStore.
 import { LocalStorageGeneratorSettingsStore } from './app/adapters/localStorageGeneratorSettingsStore.js';
 import { ExportService } from './renderer/ExportService.js';
 import { RafClock } from './app/adapters/rafClock.js';
+import { initAbout } from './ui/about.js';
 
 // ---------------------------------------------------------------------------
 // Composition root — the ONLY getContext('webgl2') call in the entire codebase.
 // See AD-10 and § Inlined contracts → "Bootstrap & single-context ownership".
 // ---------------------------------------------------------------------------
+
+// The About modal explains the app and its requirements, so it is wired before
+// (and regardless of) WebGL start-up.
+initAbout();
 
 const appRoot = document.querySelector<HTMLElement>('#app')!;
 const canvas  = document.querySelector<HTMLCanvasElement>('#fractal-canvas')!;
