@@ -87,12 +87,14 @@ export function applyViewAction(view: ViewConfig, action: ViewAction): ViewConfi
  * The view action a key press stands for, or null.
  *
  *   +  =          zoom in          −  _         zoom out
- *   E  ]          rotate clockwise Q  [         rotate counter-clockwise
+ *   W             zoom in          S             zoom out
+ *   D  ]          rotate clockwise A  [         rotate counter-clockwise
  *   arrow keys    pan
  *
  * Nothing with Ctrl / Cmd / Alt held: those are the browser's (Ctrl + is page zoom).
- * Shift is allowed because "+" is Shift+"=" on most layouts. Q and E are matched by
- * physical position (`code`) so they sit where WASD players expect on any layout.
+ * Shift is allowed because "+" is Shift+"=" on most layouts. W A S D are matched by
+ * physical position (`code`) so they form the same left-hand cluster on any layout,
+ * opposite the right hand's + − [ ] and arrow keys.
  */
 export function viewActionForKey(e: {
   key: string; code?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean;
@@ -109,8 +111,10 @@ export function viewActionForKey(e: {
     case 'ArrowDown':   return 'panDown';
   }
   switch (e.code) {
-    case 'KeyE': return 'rotateRight';
-    case 'KeyQ': return 'rotateLeft';
+    case 'KeyW': return 'zoomIn';
+    case 'KeyS': return 'zoomOut';
+    case 'KeyD': return 'rotateRight';
+    case 'KeyA': return 'rotateLeft';
   }
   return null;
 }

@@ -18,6 +18,16 @@ make setup     # dependencies and the test browser
 make dev       # http://localhost:5173
 ```
 
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `W` / `S`, or `+` / `-` | Zoom in / out |
+| `A` / `D`, or `[` / `]` | Rotate counter-clockwise / clockwise |
+| arrow keys | Pan |
+
+[All shortcuts and mouse and touch input](docs/usage.md#moving-around-the-image)
+
 ## Make targets
 
 | Target | What it does |

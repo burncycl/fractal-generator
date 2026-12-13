@@ -40,7 +40,7 @@ async function centreOf(target: Locator): Promise<{ x: number; y: number; r: num
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, r: box.width / 2 };
 }
 
-test('keyboard: + and − zoom, Q and E rotate, the arrow keys pan', async ({ page }) => {
+test('keyboard: + and − zoom, A and D rotate, W and S zoom, the arrow keys pan', async ({ page }) => {
   expect(await view(page)).toEqual(START);
 
   await page.keyboard.press('+');
@@ -51,19 +51,23 @@ test('keyboard: + and − zoom, Q and E rotate, the arrow keys pan', async ({ pa
   await page.keyboard.press('-');
   await page.keyboard.press('-');
   expect((await view(page)).zoom).toBeCloseTo(START.zoom, 10);
+  await page.keyboard.press('w');
+  expect((await view(page)).zoom).toBeCloseTo(START.zoom * ZOOM_STEP, 10);
+  await page.keyboard.press('s');
+  expect((await view(page)).zoom).toBeCloseTo(START.zoom, 10);
 
-  await page.keyboard.press('e');
+  await page.keyboard.press('d');
   await page.keyboard.press(']');
   v = await view(page);
   expect(v.rotation).toBeCloseTo(2 * ROTATE_STEP, 10);
   expect(v.center).toEqual(START.center);
   // The dial shows it.
   await expect(dial(page)).toHaveAttribute('aria-valuenow', '10');
-  await page.keyboard.press('q');
+  await page.keyboard.press('a');
   await page.keyboard.press('[');
-  await page.keyboard.press('q');
+  await page.keyboard.press('a');
   expect((await view(page)).rotation).toBeCloseTo(TAU - ROTATE_STEP, 10);   // kept inside the slider's 0–2π
-  await page.keyboard.press('e');
+  await page.keyboard.press('d');
   expect((await view(page)).rotation).toBeCloseTo(0, 10);
 
   // Arrow keys move the camera a tenth of the canvas height (0.2 plane units at zoom 1).
@@ -83,20 +87,20 @@ test('keyboard: keys that belong to a text box, a slider or an open dialog do no
   // Typing into a number box of the Controls panel.
   const hue = page.locator('#controls-panel .tp-lblv', { hasText: 'Hue shift' }).first().locator('input');
   await hue.click();
-  for (const key of ['-', '+', 'e', 'q', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(key);
+  for (const key of ['-', '+', 'w', 's', 'a', 'd', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(key);
   await page.keyboard.press('Escape');
   expect(await view(page)).toEqual(START);
 
   // The size dropdown of the action bar: arrow keys choose an option.
   await page.locator('#action-bar select').first().focus();
   await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('e');
+  await page.keyboard.press('d');
   expect(await view(page)).toEqual(START);
 
   // While About is open.
   await page.locator('#about-button').click();
   await expect(page.locator('#about-dialog')).toBeVisible();
-  for (const key of ['+', 'e', 'ArrowRight']) await page.keyboard.press(key);
+  for (const key of ['+', 'w', 'd', 'ArrowRight']) await page.keyboard.press(key);
   expect(await view(page)).toEqual(START);
   await page.keyboard.press('Escape');
   await expect(page.locator('#about-dialog')).toBeHidden();
@@ -164,7 +168,7 @@ test('view dial: focused, its arrow keys turn it instead of panning, and Home se
   expect((await view(page)).rotation).toBeCloseTo(ROTATE_STEP, 10);
   // The other view keys still work from here.
   await page.keyboard.press('+');
-  await page.keyboard.press('e');
+  await page.keyboard.press('d');
   v = await view(page);
   expect(v.zoom).toBeCloseTo(START.zoom * ZOOM_STEP, 10);
   expect(v.rotation).toBeCloseTo(2 * ROTATE_STEP, 10);
@@ -209,7 +213,7 @@ test('view dial: the zoom buttons step once per press and glide while held', asy
 test('dragging a turned picture moves it with the pointer', async ({ page }) => {
   // Turn it a quarter (18 × 5°), then drag 120 px to the right. The picture must
   // follow the pointer: in the plane that is now a move along y, not along x.
-  for (let i = 0; i < 18; i++) await page.keyboard.press('e');
+  for (let i = 0; i < 18; i++) await page.keyboard.press('d');
   const turned = await view(page);
   expect(turned.rotation).toBeCloseTo(Math.PI / 2, 10);
 

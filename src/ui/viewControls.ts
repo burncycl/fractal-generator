@@ -152,7 +152,7 @@ export function initViewControls(
   dial.setAttribute('aria-label', 'Rotation');
   dial.setAttribute('aria-valuemin', '0');
   dial.setAttribute('aria-valuemax', '359');
-  dial.title = 'Drag round to rotate. Double-click to set upright. Keys: Q and E';
+  dial.title = 'Drag round to rotate. Double-click to set upright. Keys: A and D, or [ and ]';
   const ticks = buildTicks();
   const readout = document.createElement('div');
   readout.className = 'fg-view_deg';
@@ -211,7 +211,7 @@ export function initViewControls(
   const onDialKey = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // On the dial the arrow keys turn it, as on any slider; the other view keys
-    // (+ − Q E [ ]) keep working. App's window-level handler skips a focused
+    // (W A S D + − [ ]) keep working. App's window-level handler skips a focused
     // `div`, so the dial answers for all of them itself.
     let action: ViewAction | 'upright' | null;
     switch (e.key) {

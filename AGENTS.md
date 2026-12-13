@@ -178,7 +178,7 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
 - **A pinch does not rotate until the twist passes `PINCH_ROTATE_THRESHOLD`.** Without the
   dead zone every pinch-zoom nudges a rotation the user set on purpose. The threshold is kept
   as slack and never applied in one go, which would make the picture jump as rotation engages.
-- **View keys must not steal keys from controls.** `+ − Q E [ ]` and the arrow keys act only
+- **View keys must not steal keys from controls.** `W A S D + − [ ]` and the arrow keys act only
   when the event target is the page, the canvas, a button or a link (`takesViewKeys`), never
   with Ctrl/Cmd/Alt (`Ctrl +` is the browser's zoom) and never while a `<dialog>` is open.
   Tweakpane's slider handles are focusable `div`s that use the arrow keys, which is why a

@@ -8,11 +8,29 @@ How to drive the app, and what a saved design holds.
 | --- | --- | --- | --- |
 | Mouse | drag | wheel (about the pointer) | drag round the dial |
 | Touch | drag | pinch | twist two fingers, or drag round the dial |
-| Keyboard | arrow keys | `+` / `-` | `E` or `]` clockwise, `Q` or `[` counter-clockwise |
+| Keyboard | arrow keys | `W` / `S` or `+` / `-` | `D` or `]` clockwise, `A` or `[` counter-clockwise |
 
 The **view dial** is a small control in the lower-left corner, above the family caption, at every screen size. Drag round the dial and the image turns with it. The blue marker shows which way the image's "up" points, and the number is the angle in degrees. Dragging further out from the dial gives finer control. Double-click the dial to set the image upright. The **+** and **−** buttons under it zoom about the centre of the canvas, one step per press and continuously while held.
 
 A key press is one step: 10% zoom, 5° of rotation, or a tenth of the canvas height. Holding a key repeats it. The keys are ignored while you type in a field, use a dropdown or slider, or have the About or Gallery dialog open. `Ctrl`/`Cmd` + `+`/`-` stays the browser's page zoom. With the dial focused, the arrow keys turn it and `Home` sets it upright.
+
+### Keyboard shortcuts
+
+`W` `A` `S` `D` sit under the left hand; the arrow keys, `[` `]` and `+` `-` sit under the right. Either hand can zoom and rotate.
+
+| Key | Action |
+| --- | --- |
+| `W`, `+` or `=` | Zoom in |
+| `S`, `-` or `_` | Zoom out |
+| `A` or `[` | Rotate counter-clockwise |
+| `D` or `]` | Rotate clockwise |
+| arrow keys | Pan |
+| arrow keys, with the dial focused | Rotate: right and up clockwise, left and down counter-clockwise |
+| `Home`, with the dial focused | Set the image upright |
+| `Enter` or `Space`, with a button focused | Press it (on the dial's **+** and **−**, one zoom step) |
+| `Escape` | Close the About or Gallery dialog, or the family menu |
+
+`W` `A` `S` `D` go by the key's position, so they stay in the same place on other keyboard layouts.
 
 A two-finger gesture pans, zooms and rotates at once. Rotation starts only after the fingers have twisted about 7°, so an ordinary pinch does not disturb a rotation you have set.
 

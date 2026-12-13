@@ -124,7 +124,7 @@ export class App {
     this.canvas.addEventListener('pointercancel', this._onPointerUp);
     this.canvas.addEventListener('wheel',         this._onWheel, { passive: false });
     this.canvas.style.cursor = 'grab';
-    // Keyboard: + − zoom, Q E rotate, arrows pan (viewNav.ts has the key map).
+    // Keyboard: W S / + − zoom, A D / [ ] rotate, arrows pan (viewNav.ts has the key map).
     window.addEventListener('keydown', this._onKeyDown);
 
     // Control panel + action bar + gallery.

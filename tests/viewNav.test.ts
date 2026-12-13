@@ -36,8 +36,9 @@ describe('viewActionForKey', () => {
     const cases: [string, string, string][] = [
       ['+', 'Equal', 'zoomIn'], ['=', 'Equal', 'zoomIn'], ['+', 'NumpadAdd', 'zoomIn'],
       ['-', 'Minus', 'zoomOut'], ['_', 'Minus', 'zoomOut'], ['-', 'NumpadSubtract', 'zoomOut'],
-      ['e', 'KeyE', 'rotateRight'], ['E', 'KeyE', 'rotateRight'], [']', 'BracketRight', 'rotateRight'],
-      ['q', 'KeyQ', 'rotateLeft'], ['Q', 'KeyQ', 'rotateLeft'], ['[', 'BracketLeft', 'rotateLeft'],
+      ['w', 'KeyW', 'zoomIn'], ['W', 'KeyW', 'zoomIn'], ['s', 'KeyS', 'zoomOut'], ['S', 'KeyS', 'zoomOut'],
+      ['d', 'KeyD', 'rotateRight'], ['D', 'KeyD', 'rotateRight'], [']', 'BracketRight', 'rotateRight'],
+      ['a', 'KeyA', 'rotateLeft'], ['A', 'KeyA', 'rotateLeft'], ['[', 'BracketLeft', 'rotateLeft'],
       ['ArrowLeft', 'ArrowLeft', 'panLeft'], ['ArrowRight', 'ArrowRight', 'panRight'],
       ['ArrowUp', 'ArrowUp', 'panUp'], ['ArrowDown', 'ArrowDown', 'panDown'],
     ];
@@ -46,20 +47,21 @@ describe('viewActionForKey', () => {
     }
   });
 
-  it('matches Q and E by position, so they work on a non-QWERTY layout', () => {
-    // AZERTY: the key where Q sits types "a".
-    expect(viewActionForKey({ key: 'a', code: 'KeyQ' })).toBe('rotateLeft');
+  it('matches W A S D by position, so they work on a non-QWERTY layout', () => {
+    // AZERTY: the keys where W and A sit type "z" and "q".
+    expect(viewActionForKey({ key: 'z', code: 'KeyW' })).toBe('zoomIn');
+    expect(viewActionForKey({ key: 'q', code: 'KeyA' })).toBe('rotateLeft');
   });
 
   it('leaves Ctrl / Cmd / Alt combinations to the browser', () => {
     expect(viewActionForKey({ key: '+', code: 'Equal', ctrlKey: true })).toBeNull();
     expect(viewActionForKey({ key: '-', code: 'Minus', metaKey: true })).toBeNull();
     expect(viewActionForKey({ key: 'ArrowLeft', code: 'ArrowLeft', altKey: true })).toBeNull();
-    expect(viewActionForKey({ key: 'e', code: 'KeyE', ctrlKey: true })).toBeNull();
+    expect(viewActionForKey({ key: 's', code: 'KeyS', ctrlKey: true })).toBeNull();
   });
 
   it('ignores every other key', () => {
-    for (const key of ['a', 'Enter', ' ', 'Escape', 'Tab', '0', 'r']) {
+    for (const key of ['q', 'e', 'Enter', ' ', 'Escape', 'Tab', '0', 'r']) {
       expect(viewActionForKey({ key, code: '' }), key).toBeNull();
     }
   });
