@@ -9,8 +9,8 @@ const EXPECTED_KEYS = [
 ] as const;
 
 describe('PALETTES', () => {
-  it('has exactly 11 entries', () => {
-    expect(Object.keys(PALETTES)).toHaveLength(11);
+  it('has the 11 classic palettes plus the 8 designed gradients', () => {
+    expect(Object.keys(PALETTES)).toHaveLength(19);
   });
 
   it('includes aurora-fire', () => {

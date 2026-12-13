@@ -4,7 +4,7 @@
 
 import type { FractalPreset } from '../app/preset.js';
 import { DEFAULT_PRESET } from '../app/preset.js';
-import { PALETTES } from '../shaders/palettes.js';
+import { CLASSIC_PALETTE_NAMES } from '../shaders/palettes.js';
 import { mulberry32 } from './seededRandom.js';
 
 // 7 known-good Julia seed points (spec Phase 8).
@@ -57,7 +57,9 @@ export function randomizePreset(seed: number): FractalPreset {
   const rotation       = pickFloat(rng, 0, 2 * Math.PI);
   const iterations     = Math.round(pickFloat(rng, 120, 400));
 
-  const paletteKeys    = Object.keys(PALETTES) as (keyof typeof PALETTES)[];
+  // The original eleven only: this list is part of the seed contract (adding a
+  // palette to PALETTES must not change what an old seed draws).
+  const paletteKeys    = CLASSIC_PALETTE_NAMES;
   const palette        = paletteKeys[pickInt(rng, paletteKeys.length)];
 
   const mode           = rng() < 0.5 ? 'smoothIter' : 'distanceEstimate' as const;
