@@ -26,9 +26,13 @@ import { test, expect } from '@playwright/test';
 import * as path from 'node:path';
 import { computeMetrics, computeMetricsFromFile, type ImageMetrics } from './imageMetrics.js';
 import { captureRender } from './harness.js';
+import { RENDER_ONLY_VIEWPORT } from './app.js';
 import { randomizePreset } from '../../src/randomizer/ranges.js';
 import { randomizeFlamePreset } from '../../src/flame/randomizeFlame.js';
 import type { FractalPreset } from '../../src/app/preset.js';
+
+// Only the render hook is used here, so the live view is kept tiny — see app.ts.
+test.use({ viewport: RENDER_ONLY_VIEWPORT });
 
 const REFS_DIR     = path.join(import.meta.dirname, '..', 'quality-refs');
 const REF_FILES    = ['ref-706.png', 'ref-707.png', 'ref-708.png'];

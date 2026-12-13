@@ -152,6 +152,16 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
   the brightest 40% of the palette; Nebula has its own composition scorer and no inversions
   or spirals in its wisp pool (the default score rejects every cloud). Adding a style
   changes what every unforced seed produces — regenerate only the generated-flame goldens.
+- **Golden specs start on the default image, not on the first-visit flame.**
+  `playwright.config.ts` gives every test a returning visitor's storage (`tests/golden/app.ts`):
+  the flame a first visit generates has a random seed and keeps software GL busy for minutes. A
+  test about the first visit opts out with `test.use({ storageState: FIRST_VISIT })`. Compare
+  pictures with `settledPicture`, never after a fixed wait — escape-time AA takes 16 frames and
+  a part-refined frame differs from the finished one.
+- **More Playwright workers do not make the golden suite faster.** Under SwiftShader one 800×600
+  page keeps about 13 cores busy, so the suite takes the same time with 4, 6 or 8 workers and
+  starts timing out at 8. Specs that only call the render hook set `RENDER_ONLY_VIEWPORT`.
+  The gallery in the dev server is shared by all workers: address its cards by design name.
 - **`dist/` and `node_modules/` must stay owned by the normal user.** Building or installing
   with `sudo` leaves root-owned files that the next `make build` / `npm install` cannot
   replace. Only the service restart in `make deploy` needs sudo.

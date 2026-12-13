@@ -1,25 +1,15 @@
-// Named flame styles: the menu table, the `style` / `styles` options, and what
-// each of the styles added with the larger reference set is built from.
+// Named flame styles: the menu table, and what each of the styles added with the
+// larger reference set is built from. The rest of the flame-style tests are in the
+// sibling files listed in flameStyles.shared.ts.
 
 import { describe, it, expect } from 'vitest';
 import {
-  randomizeFlameGenomeWithView, randomizeFlamePreset, flameStyleOrder,
+  randomizeFlameGenomeWithView,
   FLAME_STYLES, FLAME_STYLE_INFO, FLAME_STYLE_WEIGHTS,
 } from '../src/flame/randomizeFlame.js';
-import type { FlameStyle, GeneratedFlame } from '../src/flame/randomizeFlame.js';
-import { PresetSchema } from '../src/schema/preset.js';
 import { iterate } from '../src/flame/chaosGame.js';
+import { forced, SEEDS, describeSeedRange } from './flameStyles.shared.js';
 
-// Generation probes the chaos game (~0.2 s a call): build each (style, seed) once.
-const cache = new Map<string, GeneratedFlame>();
-function forced(style: FlameStyle, seed: number): GeneratedFlame {
-  const key = `${style}:${seed}`;
-  let g = cache.get(key);
-  if (!g) { g = randomizeFlameGenomeWithView(seed, { style }); cache.set(key, g); }
-  return g;
-}
-
-const SEEDS = [1, 2, 3, 4, 5, 6];
 const NEW_STYLES = ['rosette', 'nebula', 'aurora', 'shell'] as const;
 
 describe('flame styles — the menu table', () => {
@@ -56,105 +46,9 @@ describe('flame styles — the menu table', () => {
   });
 });
 
-describe('flame styles — every style on a seed range', () => {
-  for (const style of FLAME_STYLES) {
-    it(`"${style}" is honoured, scores above the floor and stays a sane size`, () => {
-      for (const seed of SEEDS) {
-        const g = forced(style, seed);
-        expect(g.style, `seed ${seed}`).toBe(style);
-        expect(g.composition!.score, `seed ${seed}`).toBeGreaterThan(0.22);
-        expect(g.genome.xforms.length, `seed ${seed}`).toBeLessThanOrEqual(96);
-        const total = g.genome.xforms.reduce((sum, xf) => sum + xf.weight, 0);
-        expect(total).toBeCloseTo(1, 5);
-      }
-    });
-
-    it(`"${style}" is deterministic and names the preset after its label`, () => {
-      const a = randomizeFlamePreset(11, { style });
-      const b = randomizeFlamePreset(11, { style });
-      expect(JSON.stringify(a)).toBe(JSON.stringify(b));
-      expect(a.name).toBe(`${FLAME_STYLE_INFO[style].label} #11`);
-      expect(PresetSchema.safeParse(a).success).toBe(true);
-      // The style is a generator input, not part of the saved design.
-      expect((a as unknown as Record<string, unknown>)['style']).toBeUndefined();
-      expect((a.flame as unknown as Record<string, unknown>)['style']).toBeUndefined();
-    });
-  }
-});
-
-describe('flame styles — choosing a set of styles', () => {
-  const json = (opts?: Parameters<typeof randomizeFlamePreset>[1]) =>
-    (seed: number) => JSON.stringify(randomizeFlamePreset(seed, opts));
-
-  it('`styles: [s]` is the same as `style: s`', () => {
-    for (const style of FLAME_STYLES) {
-      expect(json({ styles: [style] })(7), style).toBe(json({ style })(7));
-    }
-  });
-
-  it('listing every style is the same as passing no option, seed for seed', () => {
-    const all      = [...FLAME_STYLES];
-    const shuffled = [...all].reverse();
-    for (let seed = 20; seed < 32; seed++) {
-      const plain = json()(seed);
-      expect(json({ styles: all })(seed)).toBe(plain);
-      expect(json({ styles: shuffled })(seed)).toBe(plain);   // order of the list is irrelevant
-      expect(json({})(seed)).toBe(plain);
-      expect(json({ styles: [] })(seed)).toBe(plain);         // empty = Any
-    }
-  });
-
-  it('draws only from the allowed set', () => {
-    const allowed: FlameStyle[] = ['nebula', 'shell', 'plume'];
-    const seen = new Set<string>();
-    for (let seed = 40; seed < 64; seed++) {
-      const p = randomizeFlameGenomeWithView(seed, { styles: allowed });
-      expect(allowed as string[]).toContain(p.style);
-      seen.add(p.style);
-    }
-    expect(seen.size).toBe(allowed.length);
-  });
-
-  it('names the preset after the style actually drawn from the set', () => {
-    const allowed: FlameStyle[] = ['aurora', 'rosette'];
-    for (let seed = 70; seed < 76; seed++) {
-      const { style } = randomizeFlameGenomeWithView(seed, { styles: allowed });
-      const preset = randomizeFlamePreset(seed, { styles: allowed });
-      expect(preset.name).toBe(`${FLAME_STYLE_INFO[style as FlameStyle].label} #${seed}`);
-    }
-  });
-
-  it('`style` wins over `styles`; unknown ids are ignored', () => {
-    expect(json({ style: 'shell', styles: ['silk', 'veil'] })(9)).toBe(json({ style: 'shell' })(9));
-    const withJunk = ['no-such-style', 'nebula'] as unknown as FlameStyle[];
-    expect(json({ styles: withJunk })(9)).toBe(json({ style: 'nebula' })(9));
-    const onlyJunk = ['no-such-style'] as unknown as FlameStyle[];
-    expect(json({ styles: onlyJunk })(9)).toBe(json()(9));
-  });
-
-  it('spends the same structural draws whatever the restriction (palette and rotation match)', () => {
-    // style → palette → rotation: the two draws after the style are untouched by
-    // which styles were allowed.
-    for (const seed of [3, 8, 15]) {
-      const plain = randomizeFlameGenomeWithView(seed);
-      for (const style of ['silk', 'nebula', 'shell'] as const) {
-        const g = forced(style, seed);
-        expect(g.genome.palette).toBe(plain.genome.palette);
-        expect(g.view.rotation).toBe(plain.view.rotation);
-      }
-    }
-  });
-
-  it('falls back through the other allowed styles before any that was excluded', () => {
-    expect(flameStyleOrder('shell', ['plume', 'shell', 'nebula'])).toEqual([
-      'shell', 'plume', 'nebula', 'silk', 'fan', 'foam', 'veil', 'rosette', 'aurora',
-    ]);
-    const any = flameStyleOrder('veil', FLAME_STYLES);
-    expect(any[0]).toBe('veil');
-    expect([...any].sort()).toEqual([...FLAME_STYLES].sort());
-    expect(new Set(any).size).toBe(FLAME_STYLES.length);
-  });
-});
+// The first five styles are in flameStyles.original.test.ts. These share the
+// generated flames with the construction tests below.
+describeSeedRange(FLAME_STYLES.slice(5));
 
 describe('flame styles — construction of the new styles', () => {
   it('rosette: exactly symmetric about the centre, and framed on it', () => {

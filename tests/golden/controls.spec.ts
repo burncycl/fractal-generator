@@ -7,40 +7,20 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
+import { appReady, settledPicture } from './app.js';
 
+// Every test starts on the built-in default image (an escape-time fractal), restored
+// as a returning visitor's last design — see app.ts.
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await page.waitForFunction(
-    () => typeof (window as { __renderToPng?: unknown }).__renderToPng === 'function',
-    undefined,
-    { timeout: 30_000 },
-  );
+  await appReady(page);
 });
 
 const panel = (page: Page) => page.locator('#controls-panel');
 
-/** Mean RGB of the canvas, read back through a screenshot of its centre. */
+/** The canvas as it is on screen right now. For a picture that should have stopped changing, use settledPicture. */
 async function canvasScreenshot(page: Page): Promise<Buffer> {
   return page.locator('#fractal-canvas').screenshot();
-}
-
-/**
- * A canvas screenshot taken once the picture has stopped changing: two consecutive
- * shots that match. A fixed wait is not enough under software GL — a generated
- * fractal can take longer than that to draw its first frame when other spec files
- * are rendering beside this one.
- */
-async function settledScreenshot(page: Page): Promise<Buffer> {
-  let prev = await canvasScreenshot(page);
-  for (let i = 0; i < 40; i++) {
-    // Wait for real animation frames (not a fixed timer) so software GL under
-    // parallel load cannot return the same frame twice before progressive AA finishes.
-    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-    const next = await canvasScreenshot(page);
-    if (next.equals(prev)) return next;
-    prev = next;
-  }
-  return prev;
 }
 
 test('controls: Simple and Advanced tabs, with nothing truncated', async ({ page }) => {
@@ -86,39 +66,32 @@ test('controls: the panel can be enlarged and dragged wider', async ({ page }) =
 });
 
 test('controls: picking a palette and shifting hue both change the picture', async ({ page }) => {
-  // Four full-canvas screenshots, each waiting on rendered frames: under software GL
-  // with the other spec files running beside it, the default 30 s is not enough.
-  test.setTimeout(120_000);
-  // App opens on a generated flame; switch to an escape-time fractal to test its 19 palettes.
-  await page.getByRole('button', { name: 'Generate Fractal', exact: true }).click();
-  await page.waitForTimeout(300);
-  const before = await canvasScreenshot(page);
+  // Every comparison is between pictures that have finished refining: a shot taken
+  // part-way through the 16 anti-aliasing frames differs from the finished one, so a
+  // fixed wait made "Reset puts the picture back" fail whenever it expired early.
+  const before = await settledPicture(page);
 
   // Palette picker: escape-time shows its 19 palettes (11 classic + 8 designed
   // gradients); pick a different one.
   const swatches = panel(page).locator('.fg-palette');
   await expect(swatches).toHaveCount(19);
-  const initialPalette = await panel(page).locator('.fg-palette[aria-pressed="true"]').getAttribute('data-palette');
-  const nextPalette = initialPalette === 'fire' ? 'spectral' : 'fire';
-  await panel(page).locator(`.fg-palette[data-palette="${nextPalette}"]`).click();
-  await expect(panel(page).locator('.fg-palette[aria-pressed="true"]')).toHaveAttribute('data-palette', nextPalette);
-  await expect(panel(page).getByText(`Palette: ${nextPalette}`)).toBeVisible();
-  await page.waitForTimeout(300);
-  const afterPalette = await canvasScreenshot(page);
+  await expect(panel(page).locator('.fg-palette[aria-pressed="true"]')).toHaveAttribute('data-palette', 'spectral');
+  await panel(page).locator('.fg-palette[data-palette="fire"]').click();
+  await expect(panel(page).locator('.fg-palette[aria-pressed="true"]')).toHaveAttribute('data-palette', 'fire');
+  await expect(panel(page).getByText('Palette: fire')).toBeVisible();
+  const afterPalette = await settledPicture(page);
   expect(afterPalette.equals(before)).toBe(false);
 
   // Hue shift (Simple → Color): type a value into the slider's number box.
   const hue = panel(page).locator('.tp-lblv', { hasText: 'Hue shift' }).first().locator('input');
   await hue.fill('120');
   await hue.press('Enter');
-  await page.waitForTimeout(300);
-  const afterHue = await canvasScreenshot(page);
+  const afterHue = await settledPicture(page);
   expect(afterHue.equals(afterPalette)).toBe(false);
 
   // Reset puts the trim back: the picture returns to the palette-only state.
   await page.getByRole('button', { name: 'Reset color adjustments' }).click();
-  await page.waitForTimeout(300);
-  expect((await canvasScreenshot(page)).equals(afterPalette)).toBe(true);
+  expect((await settledPicture(page)).equals(afterPalette)).toBe(true);
 });
 
 test('action bar: Generate Fractal makes a new image; the old button names are gone', async ({ page }) => {
@@ -130,10 +103,9 @@ test('action bar: Generate Fractal makes a new image; the old button names are g
   }
   await expect(page.getByLabel('Image format').locator('option')).toHaveText(['PNG', 'JPEG']);
 
-  const before = await canvasScreenshot(page);
+  const before = await settledPicture(page);
   await page.getByRole('button', { name: 'Generate Fractal' }).click();
-  await page.waitForTimeout(400);
-  expect((await canvasScreenshot(page)).equals(before)).toBe(false);
+  expect((await settledPicture(page)).equals(before)).toBe(false);
 });
 
 test('action bar: a flame switches the picker to flame palettes and shows the colour strip', async ({ page }) => {
@@ -206,7 +178,10 @@ test('editing one control right after generating changes only that control', asy
   // Generated values are continuous; landing on the sliders' steps means they were rewritten.
   expect(onGrid(fractal.color['brightness'] as number, 0.01), 'brightness snapped to its slider step').toBe(false);
   expect(onGrid(fractal.color['contrast'] as number, 0.01), 'contrast snapped').toBe(false);
-  expect(onGrid(fractal.view.center[0], 0.0001), 'view centre snapped').toBe(false);
+  // A zoomed-out Julia set is centred on exactly 0, which is on every grid.
+  if (fractal.view.center[0] !== 0) {
+    expect(onGrid(fractal.view.center[0], 0.0001), 'view centre snapped').toBe(false);
+  }
   expect(onGrid(fractal.view.rotation, 0.01), 'rotation snapped').toBe(false);
   // And the boundary treatment is still there.
   expect(fractal.color['edgeWidth']).toBeGreaterThan(0);
@@ -244,12 +219,11 @@ test('boundary and field-line controls live in Advanced → Color and reach the 
   for (const label of ['Edge line', 'Edge glow', 'Field lines', 'Line strength']) {
     await expect(panel(page).getByText(label, { exact: true }).first()).toBeVisible();
   }
-  const before = await canvasScreenshot(page);
+  const before = await settledPicture(page);
   const edge = panel(page).locator('.tp-lblv:visible', { hasText: 'Edge line' }).locator('input');
   await edge.fill('3');
   await edge.press('Enter');
-  await page.waitForTimeout(300);
-  expect((await canvasScreenshot(page)).equals(before)).toBe(false);
+  expect((await settledPicture(page)).equals(before)).toBe(false);
   expect((await savedDesign(page)).color['edgeWidth']).toBe(3);
 
   // Back to 0 removes the field again: an untouched design keeps its exact shape.
@@ -260,10 +234,8 @@ test('boundary and field-line controls live in Advanced → Color and reach the 
 });
 
 test('design file: Save Design then Open Design reproduces the exact image', async ({ page }) => {
-  test.setTimeout(120_000);
   await page.getByRole('button', { name: 'Generate Fractal' }).click();
-  await page.waitForTimeout(500);
-  const original = await settledScreenshot(page);
+  const original = await settledPicture(page);
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -271,21 +243,25 @@ test('design file: Save Design then Open Design reproduces the exact image', asy
   ]);
   expect(download.suggestedFilename()).toMatch(/\.json$/);
   const file = await download.path();
-  const design = JSON.parse(fs.readFileSync(file, 'utf8')) as { renderer: string; seed: number };
+  const design = JSON.parse(fs.readFileSync(file, 'utf8')) as { renderer: string; seed: number; name: string };
   expect(design.renderer).toBe('shader-fractal');
 
   // Move away to a different image, then open the saved design.
+  const caption = page.locator('#image-family');
   await page.getByRole('button', { name: 'Generate Fractal' }).click();
-  await page.waitForTimeout(500);
-  expect((await settledScreenshot(page)).equals(original)).toBe(false);
+  await expect(caption).not.toHaveAttribute('title', new RegExp(`^${design.name} — `));
+  expect((await settledPicture(page)).equals(original)).toBe(false);
 
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'Open Design' }).click(),
   ]);
   await chooser.setFiles(file);
-  await page.waitForTimeout(500);
-  expect((await settledScreenshot(page)).equals(original)).toBe(true);
+  // The file is read asynchronously: wait until the design has been applied (the
+  // caption names it) before looking at the picture. A fixed wait could expire
+  // first on a busy machine, and the picture still on screen is settled too.
+  await expect(caption).toHaveAttribute('title', new RegExp(`^${design.name} — `));
+  expect((await settledPicture(page)).equals(original)).toBe(true);
 });
 
 test('image download: JPEG is offered and downloads a .jpg', async ({ page }) => {

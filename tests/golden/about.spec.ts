@@ -7,14 +7,11 @@
 // opens, and closes every way a modal should.
 
 import { test, expect } from '@playwright/test';
+import { FIRST_VISIT, appReady, settledPicture } from './app.js';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await page.waitForFunction(
-    () => typeof (window as { __renderToPng?: unknown }).__renderToPng === 'function',
-    undefined,
-    { timeout: 30_000 },
-  );
+  await appReady(page);
 });
 
 const dialog = (page: import('@playwright/test').Page) => page.locator('#about-dialog');
@@ -87,37 +84,24 @@ test('about: closes with ×, with Escape, with the footer button, and by clickin
 });
 
 test('about: the app behind is untouched by opening and closing it', async ({ page }) => {
-  // Switch to an escape-time fractal so the canvas settles quickly (flames refine for ~20s).
-  await page.getByRole('button', { name: 'Generate Fractal', exact: true }).click();
-  const picture = (): Promise<Buffer> => page.screenshot({ clip: { x: 120, y: 60, width: 300, height: 300 } });
   // Let progressive escape-time AA finish its 16 frames before snapshotting.
-  let before = await picture();
-  for (let i = 0; i < 40; i++) {
-    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-    const next = await picture();
-    if (next.equals(before)) break;
-    before = next;
-  }
+  const before = await settledPicture(page);
   await aboutButton(page).click();
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
-  expect((await picture()).equals(before)).toBe(true);
+  expect((await settledPicture(page)).equals(before)).toBe(true);
   await page.getByRole('button', { name: 'Generate Fractal' }).click();
-  await page.waitForTimeout(500);
-  expect((await picture()).equals(before)).toBe(false);
+  expect((await settledPicture(page)).equals(before)).toBe(false);
 });
 
 test('mobile layout: About and Gallery buttons stay clear of Controls and canvas locks touch scrolling', async ({ browser }) => {
-  // Fresh mobile browser context (no prior desktop session in localStorage).
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  // Fresh mobile browser context: a first visit, with no earlier session in localStorage
+  // (the export size is only defaulted to the device when there is no saved design).
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: FIRST_VISIT });
   const page = await ctx.newPage();
   try {
     await page.goto('/');
-    await page.waitForFunction(
-      () => typeof (window as { __renderToPng?: unknown }).__renderToPng === 'function',
-      undefined,
-      { timeout: 30_000 },
-    );
+    await appReady(page);
 
     const aboutBox   = (await aboutButton(page).boundingBox())!;
     const galleryBox = (await page.locator('#gallery-button').boundingBox())!;

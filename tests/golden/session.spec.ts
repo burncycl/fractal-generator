@@ -8,50 +8,49 @@
 // cannot keep the app from starting.
 
 import { test, expect, type Page } from '@playwright/test';
+import { FIRST_VISIT, PRESET_KEY as STORAGE_KEY, appReady, picture, settledPicture } from './app.js';
 
 test.describe.configure({ timeout: 180_000 });
 
-const STORAGE_KEY = 'fractal-generator:preset';
+// These tests are about what is and is not in storage, so they start with none: a
+// first visit, which opens on a freshly generated flame. (Every other spec starts
+// as a returning visitor on the default image — see app.ts.)
+test.use({ storageState: FIRST_VISIT });
 
-async function appReady(page: Page): Promise<void> {
-  await page.waitForFunction(
-    () => typeof (window as { __renderToPng?: unknown }).__renderToPng === 'function',
-    undefined,
-    { timeout: 30_000 },
-  );
-}
-
-// The picture only: the left part of the canvas, clear of the control panel and the
-// action bar. (A slider knob can sit one pixel differently after a panel refresh
-// than after a fresh page load for the same value — not what is being pinned here.)
-const snap = (page: Page): Promise<Buffer> =>
-  page.screenshot({ clip: { x: 0, y: 40, width: 420, height: 440 } });
-
-/**
- * The picture once it has stopped changing: under software GL (and a busy machine)
- * a new image can take well over a fixed wait to reach the screen, so poll until
- * two consecutive screenshots agree instead of sleeping a guessed amount.
- */
-async function canvasScreenshot(page: Page): Promise<Buffer> {
-  let prev = await snap(page);
-  for (let i = 0; i < 40; i++) {
-    await page.waitForTimeout(250);
-    const next = await snap(page);
-    if (next.equals(prev)) return next;
-    prev = next;
-  }
-  throw new Error('the canvas never settled');
-}
+// The picture only — the canvas's own pixels, without the control panel over it (a
+// slider knob can sit one pixel differently after a panel refresh than after a fresh
+// page load for the same value; not what is being pinned here) — once it has stopped
+// changing.
+const canvasScreenshot = settledPicture;
 
 const savedDesign = (page: Page): Promise<string | null> =>
   page.evaluate(key => localStorage.getItem(key), STORAGE_KEY);
+
+test('first visit: opens on a freshly generated flame, and nothing is stored while the page is in use', async ({ page }) => {
+  await page.goto('/');
+  await appReady(page);
+  // A flame, with the flame controls, and it is rendering.
+  await expect(page.locator('#flame-color-strip')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#render-progress')).not.toHaveAttribute('data-phase', 'done', { timeout: 30_000 });
+  expect(await savedDesign(page)).toBeNull();
+
+  // Leaving the page saves that flame; the next visit resumes it instead of generating another.
+  await page.reload();
+  await appReady(page);
+  const saved = JSON.parse((await savedDesign(page))!) as { renderer: string; name: string };
+  expect(saved.renderer).toBe('flame');
+  await expect(page.locator('#flame-color-strip')).toBeVisible({ timeout: 30_000 });
+  await page.reload();
+  await appReady(page);
+  expect((JSON.parse((await savedDesign(page))!) as { name: string }).name).toBe(saved.name);
+});
 
 test('session resume: a reload brings back the generated fractal', async ({ page }) => {
   await page.goto('/');
   await appReady(page);
   // Initial page opens on a progressively-refining flame; grab a single snapshot
   // without waiting for full flame refinement.
-  const initial = await page.locator('#fractal-canvas').screenshot();
+  const initial = await picture(page);
 
   await page.getByRole('button', { name: 'Generate Fractal' }).click();
   await page.waitForTimeout(500);

@@ -12,6 +12,10 @@ import { DEFAULT_PRESET } from '../../src/app/preset.js';
 import {
   generateFractalPreset, FRACTAL_STYLES, FRACTAL_STYLE_INFO,
 } from '../../src/randomizer/generateFractal.js';
+import { RENDER_ONLY_VIEWPORT } from './app.js';
+
+// Only the render hook is used here, so the live view is kept tiny — see app.ts.
+test.use({ viewport: RENDER_ONLY_VIEWPORT });
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');

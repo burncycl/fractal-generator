@@ -7,16 +7,7 @@
 
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import * as fs from 'node:fs';
-
-const SETTINGS_KEY = 'fractal-generator:generator-settings';
-
-async function appReady(page: Page): Promise<void> {
-  await page.waitForFunction(
-    () => typeof (window as { __renderToPng?: unknown }).__renderToPng === 'function',
-    undefined,
-    { timeout: 30_000 },
-  );
-}
+import { SETTINGS_KEY, appReady, settledPicture } from './app.js';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -181,19 +172,10 @@ for (const which of ['flame', 'fractal'] as const) {
   });
 
   test(`${which} families: every family can be switched off, and ${generate} greys out until one is chosen`, async ({ page }) => {
-    // Switch to a fast-settling escape-time fractal so we can verify the canvas stays identical.
-    await page.getByRole('button', { name: 'Generate Fractal', exact: true }).click();
     const button = page.getByRole('button', { name: generate, exact: true });
     await expect(button).toBeEnabled();
-    const clip = { x: 0, y: 0, width: 420, height: 480 };
     // Let progressive escape-time AA settle before snapshotting the untouched canvas.
-    let before = await page.screenshot({ clip });
-    for (let i = 0; i < 40; i++) {
-      await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-      const next = await page.screenshot({ clip });
-      if (next.equals(before)) break;
-      before = next;
-    }
+    const before = await settledPicture(page);
 
     // "None" clears the whole list in one click.
     await pickerButton(page, which).click();
@@ -211,7 +193,7 @@ for (const which of ['flame', 'fractal'] as const) {
     await button.click({ force: true });
     await page.waitForTimeout(400);
     await page.keyboard.press('Escape');
-    expect((await page.screenshot({ clip: { x: 0, y: 0, width: 420, height: 480 } })).equals(before)).toBe(true);
+    expect((await settledPicture(page)).equals(before)).toBe(true);
 
     // The last family can also be unticked by hand (no more "one must stay on").
     await pickerButton(page, which).click();

@@ -16,11 +16,15 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { hashPreset } from '../../src/utils/hash.js';
 import { captureRender, compareToRef } from './harness.js';
+import { RENDER_ONLY_VIEWPORT } from './app.js';
 import { DEFAULT_PRESET } from '../../src/app/preset.js';
 import type { FractalPreset } from '../../src/app/preset.js';
 import { randomizeFlamePreset } from '../../src/flame/randomizeFlame.js';
 
 const FIXTURES_DIR = path.join(import.meta.dirname, 'fixtures');
+
+// Only the render hook is used here, so the live view is kept tiny — see app.ts.
+test.use({ viewport: RENDER_ONLY_VIEWPORT });
 
 interface FixtureEntry { name: string; preset: FractalPreset }
 

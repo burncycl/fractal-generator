@@ -12,6 +12,27 @@ import type { FractalPreset } from '../src/app/preset.js';
 
 const SEEDS = Array.from({ length: 30 }, (_, i) => i + 1);
 
+// Generating a preset probes many candidate views (~65 ms a call), and most tests
+// below look at the same thirty seeds, so each preset is generated once and shared.
+// That is sound because the generator is a pure function of (seed, options) — which
+// 'is deterministic' pins with direct calls, as does every test that compares two
+// ways of asking for the same image (the side under test is always generated afresh).
+const plainCache = new Map<number, FractalPreset>();
+/** `generateFractalPreset(seed)`, generated once per seed. */
+const plain = (seed: number): FractalPreset => {
+  let p = plainCache.get(seed);
+  if (!p) { p = generateFractalPreset(seed); plainCache.set(seed, p); }
+  return p;
+};
+const styledCache = new Map<string, FractalPreset>();
+/** `generateFractalPreset(seed, { style })`, generated once per (seed, style). */
+const styled = (seed: number, style: FractalStyle): FractalPreset => {
+  const key = `${style}:${seed}`;
+  let p = styledCache.get(key);
+  if (!p) { p = generateFractalPreset(seed, { style }); styledCache.set(key, p); }
+  return p;
+};
+
 const styleOf = (p: FractalPreset): FractalStyle => {
   const label = p.name.replace(/ #\d+$/, '');
   const style = FRACTAL_STYLES.find(s => FRACTAL_STYLE_INFO[s].label === label);
@@ -181,7 +202,7 @@ describe('styles', () => {
   });
 
   it('all turn up when the seed chooses', () => {
-    const seen = new Set(SEEDS.map(s => styleOf(generateFractalPreset(s))));
+    const seen = new Set(SEEDS.map(s => styleOf(plain(s))));
     expect(seen).toEqual(new Set(FRACTAL_STYLES));
   });
 
@@ -212,7 +233,7 @@ describe('style selection options', () => {
 
   it('a seed\'s image for a style does not depend on how the style was selected', () => {
     for (const seed of SEEDS.slice(0, 12)) {
-      const free = generateFractalPreset(seed);
+      const free = plain(seed);
       const style = styleOf(free);
       expect(generateFractalPreset(seed, { style })).toEqual(free);
       expect(generateFractalPreset(seed, { styles: [style] })).toEqual(free);
@@ -235,7 +256,7 @@ describe('style selection options', () => {
     const all = [...FRACTAL_STYLES];
     const shuffled = [...FRACTAL_STYLES].reverse();
     for (const seed of SEEDS.slice(0, 20)) {
-      const free = generateFractalPreset(seed);
+      const free = plain(seed);
       expect(generateFractalPreset(seed, { styles: all })).toEqual(free);
       expect(generateFractalPreset(seed, { styles: shuffled })).toEqual(free);
     }
@@ -243,7 +264,7 @@ describe('style selection options', () => {
 
   it('an empty list means all, and unknown ids are ignored', () => {
     for (const seed of [3, 11, 29]) {
-      const free = generateFractalPreset(seed);
+      const free = plain(seed);
       expect(generateFractalPreset(seed, { styles: [] })).toEqual(free);
       expect(generateFractalPreset(seed, { styles: ['nope' as FractalStyle] })).toEqual(free);
       expect(generateFractalPreset(seed, { styles: ['nope' as FractalStyle, 'julia'] }))
@@ -265,13 +286,13 @@ describe('generateFractalPreset', () => {
   });
 
   it('different seeds give different images', () => {
-    const views = new Set(SEEDS.map(s => JSON.stringify(generateFractalPreset(s).view)));
+    const views = new Set(SEEDS.map(s => JSON.stringify(plain(s).view)));
     expect(views.size).toBe(SEEDS.length);
   });
 
   it('always produces a schema-valid escape-time preset', () => {
     for (const seed of SEEDS) {
-      const p = generateFractalPreset(seed);
+      const p = plain(seed);
       expect(() => PresetSchema.parse(p)).not.toThrow();
       expect(PresetSchema.parse(p)).toEqual(p);              // nothing stripped or defaulted
       expect(p.renderer).toBe('shader-fractal');
@@ -283,13 +304,13 @@ describe('generateFractalPreset', () => {
   });
 
   it('produces both fractal types across seeds', () => {
-    const types = new Set(SEEDS.map(s => generateFractalPreset(s).fractal.type));
+    const types = new Set(SEEDS.map(s => plain(s).fractal.type));
     expect(types).toEqual(new Set(['mandelbrot', 'julia']));
   });
 
   it('turns on the grain-free rendering for every image', () => {
     for (const seed of SEEDS) {
-      const p = generateFractalPreset(seed);
+      const p = plain(seed);
       expect(p.color.edgeWidth).toBe(EDGE_WIDTH);            // boundary line: no speckle band
       expect(p.color.paletteWrap).toBe('mirror');            // no contour at the palette wrap
       expect(p.color.paletteSpace).toBe('display');
@@ -301,7 +322,7 @@ describe('generateFractalPreset', () => {
   it('never returns a dark, flat or under-iterated frame (re-probed independently)', () => {
     for (const style of FRACTAL_STYLES) {
       for (const seed of SEEDS.slice(0, 15)) {
-        const p = generateFractalPreset(seed, { style });
+        const p = styled(seed, style);
         const probe = reprobe(p);
         const where = `${style} seed ${seed}`;
         expect(probe.interior + probe.edge, `${where} dark share`).toBeLessThanOrEqual(0.6);
@@ -316,7 +337,7 @@ describe('generateFractalPreset', () => {
 
   it('exposes for a mid-dark frame, not a washed-out or empty one', () => {
     for (const seed of SEEDS) {
-      const p = generateFractalPreset(seed);
+      const p = plain(seed);
       const e = exposure(reprobe(p), p.color.palette, p.color.gradientScale, p.color.gradientOffset);
       expect(e.mean, `seed ${seed} mean luminance`).toBeGreaterThan(0.08);
       expect(e.mean, `seed ${seed} mean luminance`).toBeLessThan(0.6);
@@ -327,7 +348,7 @@ describe('generateFractalPreset', () => {
   it('keeps the view inside the usable 32-bit zoom range and iterations in UI range', () => {
     for (const style of FRACTAL_STYLES) {
       for (const seed of SEEDS.slice(0, 15)) {
-        const p = generateFractalPreset(seed, { style });
+        const p = styled(seed, style);
         expect(p.view.zoom).toBeGreaterThan(0.5);
         expect(p.view.zoom).toBeLessThanOrEqual(2500);
         expect(p.fractal.iterations).toBeGreaterThanOrEqual(160);
