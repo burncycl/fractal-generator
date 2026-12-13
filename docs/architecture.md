@@ -43,7 +43,9 @@ The single bootstrap point and the **only** place that calls `getContext('webgl2
 
 | File | Role |
 | --- | --- |
-| `App.ts` | Orchestrates the four ports. Owns the frame loop, resize observer, drag-to-pan handlers, FPS counter, and the animation clock (`simTime`). Never touches `gl`/`localStorage`/`raf` directly. |
+| `App.ts` | Orchestrates the four ports. Owns the frame loop, resize observer, the canvas pointer / wheel / keyboard handlers, FPS counter, and the animation clock (`simTime`). Never touches `gl`/`localStorage`/`raf` directly. |
+| `zoomMath.ts` | Pure. The screen ↔ plane mapping shared with `fractal.frag` and `flameAccum.vert`: `transformAroundAnchor` (zoom and rotate while a point stays under the pointer), zoom clamping, angle normalisation. |
+| `viewNav.ts` | Pure. What the keyboard, the view dial and a two-finger gesture do to a `ViewConfig`: the key map (`viewActionForKey`), the steps (`applyViewAction`), rotation-aware dragging (`dragView`) and the pinch state machine (`pinchBegin` / `pinchMove`). |
 | `ports.ts` | Port interfaces: `PresetStore`, `GeneratorSettingsStore`, `Exporter`, `Clock`, plus `ExportSizeError`. |
 | `generatorSettings.ts` | Pure. The user's generator preferences — which families each Generate button may draw from (`null` = all) — with `parseGeneratorSettings` for untrusted storage. Never part of a `FractalPreset` or `RuntimeState`. |
 | `store.ts` | `Store` — typed pub/sub over `{ preset, runtime }` with shallow-reference equality (decision **#4**). No notification unless a supplied slice changed by reference. |
@@ -76,10 +78,26 @@ It then passes `renderer.getRenderProgress()` to the progress indicator
 changes almost every frame — and the indicator touches the DOM only when the shown
 whole-percent value or phase changes.
 
-Drag-to-pan (decision **#8**): on `mousedown` the view enters a degraded preview
-(`previewScale 0.5`, capped iterations, bloom off, SSAA forced to 1) for responsiveness;
-on `mouseup` full quality is restored. Pixel deltas map to complex-plane deltas using the
-same coordinate convention as `fractal.frag`.
+Drag-to-pan (decision **#8**): on `pointerdown` the view enters a degraded preview
+(`previewScale 0.5`, capped iterations, bloom off, SSAA forced to 1) for responsiveness.
+On `pointerup` full quality is restored. Pixel deltas map to complex-plane deltas using the
+same coordinate convention as `fractal.frag`, including the view's rotation.
+
+Every other way of moving the view is a pure function in `viewNav.ts` that `App` applies:
+
+- **Two fingers** (`pinchBegin` / `pinchMove`): the plane point under the fingers'
+  midpoint follows it, their spread sets the zoom, and their twist turns the image once it
+  has passed `PINCH_ROTATE_THRESHOLD` (about 7°). The threshold is taken up as slack, so
+  the image never jumps when rotation engages.
+- **Stepped changes** (a wheel notch, a key press, a nudge of the view dial) go through
+  `App._changeView`, which applies the step and holds the same degraded preview until
+  160 ms after the last one, because nothing in these inputs says "released".
+- **Keyboard** (`window` `keydown`): `viewActionForKey` maps the key, `takesViewKeys`
+  rejects targets that use the key themselves (text boxes, dropdowns, slider handles),
+  and an open `<dialog>` blocks all of them.
+
+Raising `view.rotation` turns the image clockwise on screen. Rotations written by these
+inputs are normalised to `[0, 2π)`, the range of the panel's Rotation slider.
 
 ## Renderer layer — `src/renderer/`
 
@@ -190,6 +208,7 @@ Plain DOM + Tweakpane, driven by the `Store`. Nothing here touches `gl` or `loca
 | `controls.ts` | The control panel. **Simple** tab: color (palette picker, hue/saturation/brightness/contrast, and for flames the color-range strip), view, look. **Advanced** tab: every parameter in collapsible folders. Several controls exist on both tabs bound to the same proxy; after an edit the pane is refreshed under a `refreshing` guard so the twin follows without a second store write. Resizable (left-edge grip) with a **Larger panel** toggle. |
 | `presetPanel.ts` | The action bar: `Generate Fractal` / `Generate Flame`, each with a family picker on its right (disabled while no family is enabled); `Save Design` / `Open Design` (the preset as a `.json` file, via `serialize` / `loadPreset`); image size + format + `Download Image`, which shows a "this can take a few moments" notice and waits for it to paint (through the `Clock` port) before the blocking render. Takes `{ exporter, caps, clock, generatorSettings }`. |
 | `progressIndicator.ts` | The render progress pill (see "Frame loop"), just above the family caption. |
+| `viewControls.ts` | The view dial in the lower-left corner, above the progress pill and the family caption: a small rotation dial (`role="slider"`, dragged relatively, double-click for upright, 48 px wide and 56 px on touch) over two hold-to-repeat zoom buttons. Stateless: every gesture is passed to `App._changeView` as a change to the current view, and the dial's marker and angle are repainted from the store only when the rotation changed. |
 | `familyPicker.ts` | Generic "which families may the generator draw from" control: a button + checklist popover with None / All. Pure DOM, no store access; the caller reads `selected()`. |
 | `familyCaption.ts` | The bottom-left caption naming the family the image landed on ("Flame · Nebula"). `describeFamily` (pure) reads it from the design's name; the DOM is touched only when the name or renderer changes. |
 | `about.ts` | Opens and closes the About modal. The dialog's content is static HTML in `index.html` (the page's crawlable description), wired from `main.ts` before WebGL start-up so it also works when WebGL2 is unavailable. |
@@ -278,8 +297,8 @@ stream the renderer will accumulate.
 The architecture is built to keep rendering deterministic and testable:
 
 - **Injected `Clock`** makes animation time deterministic in tests (no real `raf`).
-- **Pure functions** for drag transitions and SSAA selection are unit-tested in Node
-  with no DOM/GL.
+- **Pure functions** for drag transitions, SSAA selection and view navigation (keys,
+  steps, the two-finger gesture) are unit-tested in Node with no DOM/GL.
 - **Seeded randomness** (`mulberry32`) makes the randomizer reproducible.
 - **Golden-image tests** (Playwright + Chromium/SwiftShader) render through the real
   shaders via a dev-only `window.__renderToPng` hook at a fixed 400×300 size and compare

@@ -46,6 +46,11 @@ const ACTION_BAR_CSS = `
 @media (prefers-reduced-motion: reduce) { .fg-spinner { animation: none; } }
 @media (max-width: 640px) {
   #action-bar { left: 8px; right: 8px; max-width: none !important; bottom: 8px !important; }
+  /* The bar and its two rows span the screen here, but what is in them is
+     right-aligned: the empty part on the left must not swallow touches meant for
+     the view dial or the picture. */
+  #action-bar, #create-row, #export-row { pointer-events: none; }
+  #action-bar > [role="status"], #create-row > *, #export-row > * { pointer-events: auto; }
 }
 `;
 

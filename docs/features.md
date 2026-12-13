@@ -33,6 +33,7 @@ The menu beside each button chooses which families it may use. With all of them 
 - Domain warp, bloom, contrast, brightness, gamma, hue, saturation, vignette, seeded grain, and ACES, Reinhard or no tonemapping.
 - Animation moves the warp and drifts the palette over time.
 - The Controls panel has a **Simple** tab for colour and framing and an **Advanced** tab with every parameter. Drag its left edge or press **Larger panel** to resize it.
+- Pan, zoom and rotate directly on the image: drag, wheel or pinch, a two-finger twist, the keyboard (`+` `-` `Q` `E` and the arrow keys), or the **view dial** in the lower-left corner (a small rotation dial with hold-to-zoom buttons). See [usage](usage.md#moving-around-the-image).
 - A bottom-left indicator shows "Rendering N%" while a flame forms and "Refining N%" while idle frames sharpen it.
 
 ### Designs and export

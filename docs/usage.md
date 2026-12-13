@@ -2,9 +2,19 @@
 
 How to drive the app, and what a saved design holds.
 
-### Mouse and touch
+### Moving around the image
 
-Drag the image to pan. Use the mouse wheel or pinch to zoom.
+| | Pan | Zoom | Rotate |
+| --- | --- | --- | --- |
+| Mouse | drag | wheel (about the pointer) | drag round the dial |
+| Touch | drag | pinch | twist two fingers, or drag round the dial |
+| Keyboard | arrow keys | `+` / `-` | `E` or `]` clockwise, `Q` or `[` counter-clockwise |
+
+The **view dial** is a small control in the lower-left corner, above the family caption, at every screen size. Drag round the dial and the image turns with it. The blue marker shows which way the image's "up" points, and the number is the angle in degrees. Dragging further out from the dial gives finer control. Double-click the dial to set the image upright. The **+** and **−** buttons under it zoom about the centre of the canvas, one step per press and continuously while held.
+
+A key press is one step: 10% zoom, 5° of rotation, or a tenth of the canvas height. Holding a key repeats it. The keys are ignored while you type in a field, use a dropdown or slider, or have the About or Gallery dialog open. `Ctrl`/`Cmd` + `+`/`-` stays the browser's page zoom. With the dial focused, the arrow keys turn it and `Home` sets it upright.
+
+A two-finger gesture pans, zooms and rotates at once. Rotation starts only after the fingers have twisted about 7°, so an ordinary pinch does not disturb a rotation you have set.
 
 **Reset to Original** in the Controls panel returns to the image as it was generated or opened. **Apply Animation** (Advanced tab) turns on movement for the current image.
 

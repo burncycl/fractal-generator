@@ -162,6 +162,35 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
   page keeps about 13 cores busy, so the suite takes the same time with 4, 6 or 8 workers and
   starts timing out at 8. Specs that only call the render hook set `RENDER_ONLY_VIEWPORT`.
   The gallery in the dev server is shared by all workers: address its cards by design name.
+- **View navigation is pure and lives in `src/app/viewNav.ts`. Inputs only call it.** The
+  keyboard, the view dial (`src/ui/viewControls.ts`) and the two-finger gesture all change the
+  view through those functions, and stepped inputs go through `App._changeView` for the
+  preview degradation. Raising `view.rotation` turns the picture **clockwise**. A drag must
+  go through `dragView`, which follows the rotation. The old inline formula ignored it, so a
+  turned picture slid away from the pointer. Rotations these inputs write are normalised to
+  `[0, 2π)`. A pinch that has not rotated must hand back the stored rotation untouched:
+  generated flames have negative ones, and rewriting one is an edit the user did not make.
+- **The view dial stays small and in the lower-left corner** (owner decision 2026-12-13: a
+  104 to 136 px dial halfway up the left edge was "large and imposing"). It is 48 px wide, 56 px
+  on touch, above the progress pill. On phones the action bar and its two rows span the screen
+  with their contents right-aligned, so `presetPanel.ts` gives them `pointer-events: none` and
+  their children `auto`. Without that the bar's empty left side swallows touches on the dial.
+- **A pinch does not rotate until the twist passes `PINCH_ROTATE_THRESHOLD`.** Without the
+  dead zone every pinch-zoom nudges a rotation the user set on purpose. The threshold is kept
+  as slack and never applied in one go, which would make the picture jump as rotation engages.
+- **View keys must not steal keys from controls.** `+ − Q E [ ]` and the arrow keys act only
+  when the event target is the page, the canvas, a button or a link (`takesViewKeys`), never
+  with Ctrl/Cmd/Alt (`Ctrl +` is the browser's zoom) and never while a `<dialog>` is open.
+  Tweakpane's slider handles are focusable `div`s that use the arrow keys, which is why a
+  bare `div` is not an accepted target, and why the dial handles its own keys.
+- **The reduced preview is a settled picture too.** For ~160 ms after a key, wheel or dial
+  step the canvas shows the drag preview, which does not change from frame to frame. A golden
+  spec that compares pictures after such a step must poll `settledPicture` until it matches,
+  not take the first settled frame.
+- **Headless Chromium delivers only one touch point.** `Input.dispatchTouchEvent` with two
+  points produces a single pointer, so `viewControls.spec.ts` dispatches `PointerEvent`s on
+  the canvas for the two-finger gesture. `App` already tolerates synthetic pointers
+  (`setPointerCapture` is wrapped in `try`).
 - **`dist/` and `node_modules/` must stay owned by the normal user.** Building or installing
   with `sudo` leaves root-owned files that the next `make build` / `npm install` cannot
   replace. Only the service restart in `make deploy` needs sudo.

@@ -3,8 +3,11 @@ import type { PresetStore, GeneratorSettingsStore, Exporter, Clock, GalleryStore
 import { SeriesTracker, findMatchingSeriesId } from './gallery.js';
 import { isMobileViewport, detectDeviceExportSize } from './viewport.js';
 import { zoomAroundAnchor } from './zoomMath.js';
-import { dragView } from './viewNav.js';
-import type { FractalPreset } from './preset.js';
+import {
+  applyViewAction, dragView, pinchBegin, pinchMove, takesViewKeys, viewActionForKey,
+  type PinchState, type Point,
+} from './viewNav.js';
+import type { FractalPreset, ViewConfig } from './preset.js';
 import { DEFAULT_PRESET } from './preset.js';
 import { DEFAULT_RUNTIME, computeDragStart, computeDragEnd } from './runtime.js';
 import { Store } from './store.js';
@@ -13,6 +16,7 @@ import { initPresetPanel } from '../ui/presetPanel.js';
 import { initProgressIndicator, type ProgressIndicator } from '../ui/progressIndicator.js';
 import { initFamilyCaption } from '../ui/familyCaption.js';
 import { initGallery } from '../ui/gallery.js';
+import { initViewControls } from '../ui/viewControls.js';
 import { randomizeFlamePreset, FLAME_STYLES } from '../flame/randomizeFlame.js';
 import { resolveFamilies } from './generatorSettings.js';
 
@@ -30,19 +34,15 @@ export class App {
   private _progressIndicator:    ProgressIndicator | null = null;
   private _disposeFamilyCaption: (() => void) | null = null;
   private _disposeGallery:       (() => void) | null = null;
+  private _disposeViewControls:  (() => void) | null = null;
   private _unsubscribeClock:     (() => void) | null = null;
 
-  // Drag-pan & multi-touch pinch-zoom state.
+  // Drag-pan & two-finger (pan + pinch-zoom + twist-rotate) state.
   private _dragOrigin: { x: number; y: number; cx: number; cy: number } | null = null;
   private _activePointers = new Map<number, { x: number; y: number }>();
-  private _pinchStart: {
-    dist: number;
-    midX: number;
-    midY: number;
-    zoom: number;
-    center: [number, number];
-  } | null = null;
-  private _wheelTimer: ReturnType<typeof setTimeout> | null = null;
+  private _pinch: PinchState | null = null;
+  // Ends the preview degradation shortly after the last wheel / key / dial step.
+  private _settleTimer: ReturnType<typeof setTimeout> | null = null;
   private _resizeObserver: ResizeObserver | null = null;
 
   private _lastFpsSample = 0;
@@ -124,6 +124,8 @@ export class App {
     this.canvas.addEventListener('pointercancel', this._onPointerUp);
     this.canvas.addEventListener('wheel',         this._onWheel, { passive: false });
     this.canvas.style.cursor = 'grab';
+    // Keyboard: + − zoom, Q E rotate, arrows pan (viewNav.ts has the key map).
+    window.addEventListener('keydown', this._onKeyDown);
 
     // Control panel + action bar + gallery.
     const seriesTracker = new SeriesTracker();
@@ -157,6 +159,7 @@ export class App {
     // drag mousemove.
     window.addEventListener('pagehide', this._saveSession);
     document.addEventListener('visibilitychange', this._saveSession);
+    this._disposeViewControls = initViewControls(this._store, { apply: this._changeView });
     this._progressIndicator  = initProgressIndicator();
     this._disposeFamilyCaption = initFamilyCaption(this._store);
 
@@ -196,6 +199,8 @@ export class App {
     this._progressIndicator?.dispose();
     this._disposeFamilyCaption?.();
     this._disposeGallery?.();
+    this._disposeViewControls?.();
+    window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('pagehide', this._saveSession);
     document.removeEventListener('visibilitychange', this._saveSession);
     this._resizeObserver?.disconnect();
@@ -205,7 +210,7 @@ export class App {
     this.canvas.removeEventListener('pointerup',     this._onPointerUp);
     this.canvas.removeEventListener('pointercancel', this._onPointerUp);
     this.canvas.removeEventListener('wheel',         this._onWheel);
-    if (this._wheelTimer) { clearTimeout(this._wheelTimer); this._wheelTimer = null; }
+    if (this._settleTimer) { clearTimeout(this._settleTimer); this._settleTimer = null; }
   }
 
   // ---------------------------------------------------------------------------
@@ -220,7 +225,7 @@ export class App {
 
     const { preset, runtime } = this._store.get();
     if (this._activePointers.size === 1) {
-      this._pinchStart = null;
+      this._pinch = null;
       this._dragOrigin = {
         x:  e.clientX,
         y:  e.clientY,
@@ -230,17 +235,10 @@ export class App {
       this.canvas.style.cursor = 'grabbing';
       this._store.set({ runtime: computeDragStart(runtime, preset.fractal.iterations) });
     } else if (this._activePointers.size === 2) {
-      // Transition from 1-finger pan to 2-finger pinch-zoom.
+      // Transition from 1-finger pan to the 2-finger gesture.
       this._dragOrigin = null;
-      const [a, b] = Array.from(this._activePointers.values());
-      const rect = this.canvas.getBoundingClientRect();
-      this._pinchStart = {
-        dist: Math.max(Math.hypot(b.x - a.x, b.y - a.y), 1),
-        midX: (a.x + b.x) / 2 - rect.left,
-        midY: (a.y + b.y) / 2 - rect.top,
-        zoom: preset.view.zoom,
-        center: [preset.view.center[0], preset.view.center[1]],
-      };
+      const [a, b] = this._fingers();
+      this._pinch = pinchBegin(preset.view, a, b);
       if (!runtime.isDragging) {
         this._store.set({ runtime: computeDragStart(runtime, preset.fractal.iterations) });
       }
@@ -251,28 +249,15 @@ export class App {
     if (!this._activePointers.has(e.pointerId)) return;
     this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    if (this._pinchStart && this._activePointers.size >= 2) {
-      const [a, b] = Array.from(this._activePointers.values());
+    if (this._pinch && this._activePointers.size >= 2) {
+      // Two fingers: the point under their midpoint follows it (pan), their spread
+      // zooms, and their twist turns the picture once it is clearly meant (viewNav.ts).
+      const [a, b] = this._fingers();
       const rect = this.canvas.getBoundingClientRect();
-      const dist = Math.max(Math.hypot(b.x - a.x, b.y - a.y), 1);
-      const midX = (a.x + b.x) / 2 - rect.left;
-      const midY = (a.y + b.y) / 2 - rect.top;
+      const moved = pinchMove(this._pinch, a, b, rect.width, rect.height);
+      this._pinch = moved.state;
       const { preset } = this._store.get();
-      const next = zoomAroundAnchor({
-        center:     this._pinchStart.center,
-        zoom:       this._pinchStart.zoom,
-        rotation:   preset.view.rotation,
-        targetZoom: this._pinchStart.zoom * (dist / this._pinchStart.dist),
-        canvasW:    rect.width,
-        canvasH:    rect.height,
-        anchorX:    this._pinchStart.midX,
-        anchorY:    this._pinchStart.midY,
-        currentX:   midX,
-        currentY:   midY,
-      });
-      this._store.set({
-        preset: { ...preset, view: { ...preset.view, zoom: next.zoom, center: next.center } },
-      });
+      this._store.set({ preset: { ...preset, view: moved.view } });
       return;
     }
 
@@ -295,11 +280,19 @@ export class App {
     this._activePointers.delete(e.pointerId);
     try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* synthetic events */ }
 
+    if (this._activePointers.size >= 2) {
+      // A third finger was down and one of the gesture's two has lifted: start again
+      // from the two that are left, or the picture would jump to fit them.
+      const [a, b] = this._fingers();
+      this._pinch = pinchBegin(this._store.get().preset.view, a, b);
+      return;
+    }
+
     if (this._activePointers.size === 1) {
       // One finger remains after pinch — seamlessly resume 1-finger pan without jumping.
       const [rem] = Array.from(this._activePointers.values());
       const { preset } = this._store.get();
-      this._pinchStart = null;
+      this._pinch = null;
       this._dragOrigin = {
         x:  rem.x,
         y:  rem.y,
@@ -311,7 +304,7 @@ export class App {
 
     if (this._activePointers.size === 0) {
       this._dragOrigin = null;
-      this._pinchStart = null;
+      this._pinch = null;
       this.canvas.style.cursor = 'grab';
       const { preset, runtime } = this._store.get();
       if (runtime.isDragging) {
@@ -322,26 +315,51 @@ export class App {
 
   private _onWheel = (e: WheelEvent): void => {
     e.preventDefault();
-    const { preset, runtime } = this._store.get();
     const rect = this.canvas.getBoundingClientRect();
     const factor = Math.exp(-e.deltaY * 0.0015);
-    const next = zoomAroundAnchor({
-      center:     preset.view.center,
-      zoom:       preset.view.zoom,
-      rotation:   preset.view.rotation,
-      targetZoom: preset.view.zoom * factor,
-      canvasW:    rect.width,
-      canvasH:    rect.height,
-      anchorX:    e.clientX - rect.left,
-      anchorY:    e.clientY - rect.top,
-    });
+    this._changeView(view => ({
+      ...view,
+      ...zoomAroundAnchor({
+        center:     view.center,
+        zoom:       view.zoom,
+        rotation:   view.rotation,
+        targetZoom: view.zoom * factor,
+        canvasW:    rect.width,
+        canvasH:    rect.height,
+        anchorX:    e.clientX - rect.left,
+        anchorY:    e.clientY - rect.top,
+      }),
+    }));
+  };
+
+  private _onKeyDown = (e: KeyboardEvent): void => {
+    // A control that used the key itself (the view dial's arrow keys) has said so.
+    if (e.defaultPrevented || e.isComposing) return;
+    const action = viewActionForKey(e);
+    if (!action) return;
+    // Not while About or the Gallery is open, and not from a text box, dropdown or slider.
+    if (document.querySelector('dialog[open]')) return;
+    if (!takesViewKeys(e.target as { tagName?: string } | null)) return;
+    e.preventDefault();
+    this._changeView(view => applyViewAction(view, action));
+  };
+
+  /**
+   * One step of a stepped view change — a wheel notch, a key press, a nudge of the
+   * view dial. Same preview degradation as a drag (decision #8), ended shortly
+   * after the last step since nothing here says "released".
+   */
+  private _changeView = (change: (view: ViewConfig) => ViewConfig): void => {
+    const { preset, runtime } = this._store.get();
+    const view = change(preset.view);
+    if (view === preset.view) return;   // e.g. zoom already at its limit
     this._store.set({
-      preset:  { ...preset, view: { ...preset.view, zoom: next.zoom, center: next.center } },
+      preset:  { ...preset, view },
       runtime: runtime.isDragging ? runtime : computeDragStart(runtime, preset.fractal.iterations),
     });
-    if (this._wheelTimer) clearTimeout(this._wheelTimer);
-    this._wheelTimer = setTimeout(() => {
-      this._wheelTimer = null;
+    if (this._settleTimer) clearTimeout(this._settleTimer);
+    this._settleTimer = setTimeout(() => {
+      this._settleTimer = null;
       if (this._activePointers.size > 0) return;
       const cur = this._store.get();
       if (cur.runtime.isDragging) {
@@ -349,6 +367,16 @@ export class App {
       }
     }, 160);
   };
+
+  /** The gesture's two fingers (the first two that are down), in canvas-local CSS pixels. */
+  private _fingers(): [Point, Point] {
+    const rect = this.canvas.getBoundingClientRect();
+    const [a, b] = Array.from(this._activePointers.values());
+    return [
+      { x: a.x - rect.left, y: a.y - rect.top },
+      { x: b.x - rect.left, y: b.y - rect.top },
+    ];
+  }
 
   // ---------------------------------------------------------------------------
   // Internal
