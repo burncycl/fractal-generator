@@ -1,13 +1,16 @@
-# Development
+## development
 
-## Prerequisites
+How to set up, run, test and deploy the app.
 
-- **Node.js 20.x or 22.x** and **npm** (`node -v` should report ≥ 20).
-- A **WebGL2-capable browser** (a recent Chrome, Edge, Firefox, or Safari with hardware
-  acceleration enabled). On unsupported browsers the app shows a graceful message instead of a blank page.
-- No global TypeScript install is needed — TypeScript is a project-local dev dependency run via `npm`.
+### Prerequisites
 
-## Run
+[mise.toml](../mise.toml) pins Node.js 22. With [mise](https://mise.jdx.dev) installed, run `mise install` in the repository.
+
+- Node.js 20 or 22 and npm (`node -v` reports 20 or higher).
+- A WebGL2 browser, such as a recent Chrome, Edge, Firefox or Safari with hardware acceleration on. Other browsers show a message instead of a blank page.
+- TypeScript is a project dependency, so no global install is needed.
+
+### Run
 
 ```bash
 make setup   # once: npm install and the Playwright Chromium browser
@@ -20,25 +23,11 @@ Both servers bind `0.0.0.0` (set in `vite.config.ts`), so other devices can reac
 (`:5173`) and the preview server (`:4173`) at `http://<this-machine-IP>:5173`. Find the IP with
 `hostname -I` and open the port if it is firewalled (for example `sudo ufw allow 5173/tcp`).
 
-## Commands
+### Commands
 
-`make` is optional. `package.json` defines the scripts.
+The `make` targets are listed in the [project README](../README.md#make-targets). Each one runs the npm script of the same purpose from [package.json](../package.json), so `make` is optional.
 
-| `make` | npm | What it does |
-| --- | --- | --- |
-| `make setup` | `npm install && npx playwright install chromium` | Install dependencies and the golden-test browser |
-| `make dev` | `npm run dev` | Start the dev server |
-| `make build` | `npm run build` | Type-check and build to `dist/` |
-| `make preview` | `npm run preview` | Serve the production build locally |
-| `make test` | `npm test` | Unit and golden-image tests |
-| `make test-unit` | `npm run test:unit` | Vitest unit tests |
-| `make test-golden` | `npm run test:golden` | Playwright golden-image tests (Chromium with SwiftShader) |
-| `make watch` | `npm run test:watch` | Vitest in watch mode |
-| `make clean` | | Remove `dist/` |
-| `make deploy` | | Build, then restart the service (see below) |
-| `make help` | | List all targets |
-
-## Deploying
+### Deploying
 
 The production setup for `https://fractal.burncycl.net` is a dependency-free static server behind
 nginx. Its files live in `toprod/` on the server and are not part of this repository. After the

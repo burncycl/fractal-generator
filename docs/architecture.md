@@ -294,4 +294,4 @@ breaks both determinism and the golden tests.
   (`WebGPURenderer.ts`), which would implement the same interface and pass golden-image
   conformance against the WebGL2 baseline.
 - Planned post-MVP: in-shader layer blending, headless batch renderer (CI-matched
-  goldens), and a WebGPU-compute fractal-flame renderer. See [Roadmap](rendering.md#roadmap--webgpu-path).
+  goldens), and a WebGPU-compute fractal-flame renderer. See [Roadmap](rendering.md#roadmap-and-webgpu-path).

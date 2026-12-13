@@ -1,4 +1,4 @@
-# Flame renderer
+## rendering
 
 The fractal-flame renderer runs the IFS chaos game **on the CPU** (deterministic `mulberry32`-seeded JS iteration) and uploads sample batches to the GPU for additive accumulation into a float histogram render target (`RT_accum`). This CPU-first approach was chosen deliberately:
 
@@ -9,12 +9,12 @@ A WebGPU compute backend with atomic histogram accumulation (the original Phase 
 
 The histogram then passes through two flame-specific shaders before the shared bloom / grade / present passes:
 
-- **Density estimation** (`flameDe.frag`): flam3's estimator, where every histogram cell is spread by a kernel that narrows as that cell's own density rises. Dense filaments are left alone; lone samples are diffused. The result is cached and only recomputed when the histogram changes.
+- **Density estimation** (`flameDe.frag`): flam3's estimator, where every histogram cell is spread by a kernel that narrows as that cell's own density rises. Dense filaments are left alone and lone samples are diffused. The result is cached and only recomputed when the histogram changes.
 - **Tonemap** (`flameTonemap.frag`): `brightness × ln(1 + density / samplesPerPixel)`, shaped by `gamma`, multiplies the palette color. Palettes are stored as sRGB and linearised on the GPU, so `gamma` shapes the displayed density ramp exactly as it does in flam3/Apophysis. Over-exposed colors roll off toward white through their own hue.
 
-Flame genome fields beyond the flam3 basics: `xforms[].chaos` (xaos row), `finalXform` (applied to plotted points only), `highlightPower`, and `deRadius` / `deCurve` / `deMinRadius` for the estimator. All are optional; presets saved by earlier versions still load.
+Flame genome fields beyond the flam3 basics: `xforms[].chaos` (xaos row), `finalXform` (applied to plotted points only), `highlightPower`, and `deRadius` / `deCurve` / `deMinRadius` for the estimator. All are optional, and presets saved by earlier versions still load.
 
-## Roadmap / WebGPU path
+### Roadmap and WebGPU path
 
 A WebGPU/WGSL backend (enabling headless batch rendering and a faster flame renderer via compute shaders) is designed-for behind the `Renderer` interface but not yet built. When it lands it will implement the same interface and pass golden-image conformance against the WebGL2 baseline.
 
