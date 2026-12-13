@@ -21,6 +21,7 @@ async function shownPercent(indicator: Locator): Promise<number> {
 }
 
 test('progress indicator: hidden for an escape-time fractal', async ({ page }) => {
+  await page.getByRole('button', { name: 'Generate Fractal', exact: true }).click();
   const indicator = page.locator('#render-progress');
   await expect(indicator).toHaveAttribute('role', 'progressbar');
   // Let a few frames render: an escape-time image is complete every frame.

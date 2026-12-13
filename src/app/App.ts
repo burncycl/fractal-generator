@@ -1,7 +1,8 @@
 import type { Renderer } from '../renderer/Renderer.js';
 import type { PresetStore, GeneratorSettingsStore, Exporter, Clock, GalleryStore } from './ports.js';
-import { SeriesTracker } from './gallery.js';
+import { SeriesTracker, findMatchingSeriesId } from './gallery.js';
 import { isMobileViewport, detectDeviceExportSize } from './viewport.js';
+import { zoomAroundAnchor } from './zoomMath.js';
 import type { FractalPreset } from './preset.js';
 import { DEFAULT_PRESET } from './preset.js';
 import { DEFAULT_RUNTIME, computeDragStart, computeDragEnd } from './runtime.js';
@@ -11,6 +12,8 @@ import { initPresetPanel } from '../ui/presetPanel.js';
 import { initProgressIndicator, type ProgressIndicator } from '../ui/progressIndicator.js';
 import { initFamilyCaption } from '../ui/familyCaption.js';
 import { initGallery } from '../ui/gallery.js';
+import { randomizeFlamePreset, FLAME_STYLES } from '../flame/randomizeFlame.js';
+import { resolveFamilies } from './generatorSettings.js';
 
 // Fixed dimensions for the test-only __renderToPng hook (golden harness).
 const GOLDEN_W = 400;
@@ -28,8 +31,17 @@ export class App {
   private _disposeGallery:       (() => void) | null = null;
   private _unsubscribeClock:     (() => void) | null = null;
 
-  // Drag-pan state: origin position + complex-plane center at drag start.
+  // Drag-pan & multi-touch pinch-zoom state.
   private _dragOrigin: { x: number; y: number; cx: number; cy: number } | null = null;
+  private _activePointers = new Map<number, { x: number; y: number }>();
+  private _pinchStart: {
+    dist: number;
+    midX: number;
+    midY: number;
+    zoom: number;
+    center: [number, number];
+  } | null = null;
+  private _wheelTimer: ReturnType<typeof setTimeout> | null = null;
   private _resizeObserver: ResizeObserver | null = null;
 
   private _lastFpsSample = 0;
@@ -55,11 +67,21 @@ export class App {
 
     const caps = renderer.getCapabilities();
 
-    // Restore saved preset if available; fall back to DEFAULT_PRESET.
+    // Restore saved preset if available; on a first-time visit, generate a fresh
+    // flame (falling back to DEFAULT_PRESET on rgba8-only devices that cannot run flames).
     // On a first-time mobile visit, default the export size to the phone's native resolution.
     let savedPreset = this.deps.presetStore.load();
     if (!savedPreset) {
-      savedPreset = structuredClone(DEFAULT_PRESET);
+      if (caps.colorTargetPrecision !== 'rgba8') {
+        const seed = (Math.random() * 0x100000000) >>> 0;
+        const allowed = resolveFamilies(this.deps.generatorSettings.load().flameFamilies, FLAME_STYLES);
+        savedPreset = randomizeFlamePreset(
+          seed,
+          allowed.length === FLAME_STYLES.length ? {} : { styles: allowed },
+        );
+      } else {
+        savedPreset = structuredClone(DEFAULT_PRESET);
+      }
       const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
       if (isMobileViewport(window.innerWidth, window.innerHeight, coarse)) {
         const size = detectDeviceExportSize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
@@ -93,16 +115,28 @@ export class App {
     });
     this._resizeObserver.observe(this.canvas);
 
-    // Canvas drag → pan + preview degradation (decision #8).
-    // Pointer events support both desktop mouse and mobile touch panning.
+    // Canvas drag / pinch / wheel → pan & zoom + preview degradation (decision #8).
+    // Pointer events support both desktop mouse and mobile touch panning/pinching.
     this.canvas.addEventListener('pointerdown',   this._onPointerDown);
     this.canvas.addEventListener('pointermove',   this._onPointerMove);
     this.canvas.addEventListener('pointerup',     this._onPointerUp);
     this.canvas.addEventListener('pointercancel', this._onPointerUp);
+    this.canvas.addEventListener('wheel',         this._onWheel, { passive: false });
     this.canvas.style.cursor = 'grab';
 
     // Control panel + action bar + gallery.
     const seriesTracker = new SeriesTracker();
+    // If we resumed a previously saved preset across a page reload, reconnect it to
+    // its existing gallery series (unless the user generates something new first).
+    if (this.deps.gallery && savedPreset.name !== DEFAULT_PRESET.name) {
+      const initialId = seriesTracker.current();
+      const resumedPreset = savedPreset;
+      void this.deps.gallery.list().then(list => {
+        if (seriesTracker.current() !== initialId) return;
+        const match = findMatchingSeriesId(list, resumedPreset);
+        if (match) seriesTracker.resume(match);
+      }).catch(() => { /* offline: keep initialId */ });
+    }
     this._disposeControls    = initControls(this._store);
     this._disposePresetPanel = initPresetPanel(this._store, {
       exporter: this.deps.exporter, caps, clock,
@@ -169,6 +203,8 @@ export class App {
     this.canvas.removeEventListener('pointermove',   this._onPointerMove);
     this.canvas.removeEventListener('pointerup',     this._onPointerUp);
     this.canvas.removeEventListener('pointercancel', this._onPointerUp);
+    this.canvas.removeEventListener('wheel',         this._onWheel);
+    if (this._wheelTimer) { clearTimeout(this._wheelTimer); this._wheelTimer = null; }
   }
 
   // ---------------------------------------------------------------------------
@@ -177,22 +213,69 @@ export class App {
   // ---------------------------------------------------------------------------
 
   private _onPointerDown = (e: PointerEvent): void => {
-    if (!e.isPrimary) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const { preset, runtime } = this._store.get();
-    this._dragOrigin = {
-      x:  e.clientX,
-      y:  e.clientY,
-      cx: preset.view.center[0],
-      cy: preset.view.center[1],
-    };
+    this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
-    this.canvas.style.cursor = 'grabbing';
-    this._store.set({ runtime: computeDragStart(runtime, preset.fractal.iterations) });
+
+    const { preset, runtime } = this._store.get();
+    if (this._activePointers.size === 1) {
+      this._pinchStart = null;
+      this._dragOrigin = {
+        x:  e.clientX,
+        y:  e.clientY,
+        cx: preset.view.center[0],
+        cy: preset.view.center[1],
+      };
+      this.canvas.style.cursor = 'grabbing';
+      this._store.set({ runtime: computeDragStart(runtime, preset.fractal.iterations) });
+    } else if (this._activePointers.size === 2) {
+      // Transition from 1-finger pan to 2-finger pinch-zoom.
+      this._dragOrigin = null;
+      const [a, b] = Array.from(this._activePointers.values());
+      const rect = this.canvas.getBoundingClientRect();
+      this._pinchStart = {
+        dist: Math.max(Math.hypot(b.x - a.x, b.y - a.y), 1),
+        midX: (a.x + b.x) / 2 - rect.left,
+        midY: (a.y + b.y) / 2 - rect.top,
+        zoom: preset.view.zoom,
+        center: [preset.view.center[0], preset.view.center[1]],
+      };
+      if (!runtime.isDragging) {
+        this._store.set({ runtime: computeDragStart(runtime, preset.fractal.iterations) });
+      }
+    }
   };
 
   private _onPointerMove = (e: PointerEvent): void => {
-    if (!this._dragOrigin || !e.isPrimary) return;
+    if (!this._activePointers.has(e.pointerId)) return;
+    this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (this._pinchStart && this._activePointers.size >= 2) {
+      const [a, b] = Array.from(this._activePointers.values());
+      const rect = this.canvas.getBoundingClientRect();
+      const dist = Math.max(Math.hypot(b.x - a.x, b.y - a.y), 1);
+      const midX = (a.x + b.x) / 2 - rect.left;
+      const midY = (a.y + b.y) / 2 - rect.top;
+      const { preset } = this._store.get();
+      const next = zoomAroundAnchor({
+        center:     this._pinchStart.center,
+        zoom:       this._pinchStart.zoom,
+        rotation:   preset.view.rotation,
+        targetZoom: this._pinchStart.zoom * (dist / this._pinchStart.dist),
+        canvasW:    rect.width,
+        canvasH:    rect.height,
+        anchorX:    this._pinchStart.midX,
+        anchorY:    this._pinchStart.midY,
+        currentX:   midX,
+        currentY:   midY,
+      });
+      this._store.set({
+        preset: { ...preset, view: { ...preset.view, zoom: next.zoom, center: next.center } },
+      });
+      return;
+    }
+
+    if (!this._dragOrigin) return;
     const { preset } = this._store.get();
     const H    = Math.max(this.canvas.clientHeight, 1);
     const zoom = preset.view.zoom;
@@ -209,12 +292,63 @@ export class App {
   };
 
   private _onPointerUp = (e: PointerEvent): void => {
-    if (!this._dragOrigin || !e.isPrimary) return;
-    this._dragOrigin = null;
+    if (!this._activePointers.has(e.pointerId)) return;
+    this._activePointers.delete(e.pointerId);
     try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* synthetic events */ }
-    this.canvas.style.cursor = 'grab';
+
+    if (this._activePointers.size === 1) {
+      // One finger remains after pinch — seamlessly resume 1-finger pan without jumping.
+      const [rem] = Array.from(this._activePointers.values());
+      const { preset } = this._store.get();
+      this._pinchStart = null;
+      this._dragOrigin = {
+        x:  rem.x,
+        y:  rem.y,
+        cx: preset.view.center[0],
+        cy: preset.view.center[1],
+      };
+      return;
+    }
+
+    if (this._activePointers.size === 0) {
+      this._dragOrigin = null;
+      this._pinchStart = null;
+      this.canvas.style.cursor = 'grab';
+      const { preset, runtime } = this._store.get();
+      if (runtime.isDragging) {
+        this._store.set({ runtime: computeDragEnd(runtime, preset.fractal.iterations) });
+      }
+    }
+  };
+
+  private _onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
     const { preset, runtime } = this._store.get();
-    this._store.set({ runtime: computeDragEnd(runtime, preset.fractal.iterations) });
+    const rect = this.canvas.getBoundingClientRect();
+    const factor = Math.exp(-e.deltaY * 0.0015);
+    const next = zoomAroundAnchor({
+      center:     preset.view.center,
+      zoom:       preset.view.zoom,
+      rotation:   preset.view.rotation,
+      targetZoom: preset.view.zoom * factor,
+      canvasW:    rect.width,
+      canvasH:    rect.height,
+      anchorX:    e.clientX - rect.left,
+      anchorY:    e.clientY - rect.top,
+    });
+    this._store.set({
+      preset:  { ...preset, view: { ...preset.view, zoom: next.zoom, center: next.center } },
+      runtime: runtime.isDragging ? runtime : computeDragStart(runtime, preset.fractal.iterations),
+    });
+    if (this._wheelTimer) clearTimeout(this._wheelTimer);
+    this._wheelTimer = setTimeout(() => {
+      this._wheelTimer = null;
+      if (this._activePointers.size > 0) return;
+      const cur = this._store.get();
+      if (cur.runtime.isDragging) {
+        this._store.set({ runtime: computeDragEnd(cur.runtime, cur.preset.fractal.iterations) });
+      }
+    }, 160);
   };
 
   // ---------------------------------------------------------------------------

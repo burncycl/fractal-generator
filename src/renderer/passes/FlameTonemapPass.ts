@@ -33,6 +33,7 @@ export class FlameTonemapPass {
     genome: FlameGenome,
     spp:    number,
     scene:  RenderTarget,
+    warp: { amount: number; freq: number; time: number } = { amount: 0, freq: 3, time: 0 },
   ): void {
     const { gl } = this;
 
@@ -51,6 +52,9 @@ export class FlameTonemapPass {
       uGammaThreshold: genome.gammaThreshold,
       uVibrancy:       genome.vibrancy,
       uHighlightPower: genome.highlightPower ?? DEFAULT_HIGHLIGHT_POWER,
+      uWarp:           warp.amount,
+      uWarpFreq:       warp.freq,
+      uTime:           warp.time,
     });
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

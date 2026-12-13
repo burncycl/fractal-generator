@@ -49,7 +49,9 @@ const savedDesign = (page: Page): Promise<string | null> =>
 test('session resume: a reload brings back the generated fractal', async ({ page }) => {
   await page.goto('/');
   await appReady(page);
-  const initial = await canvasScreenshot(page);
+  // Initial page opens on a progressively-refining flame; grab a single snapshot
+  // without waiting for full flame refinement.
+  const initial = await page.locator('#fractal-canvas').screenshot();
 
   await page.getByRole('button', { name: 'Generate Fractal' }).click();
   await page.waitForTimeout(500);
@@ -130,10 +132,9 @@ const UNUSABLE: ReadonlyArray<readonly [string, string]> = [
 ];
 
 for (const [what, stored] of UNUSABLE) {
-  test(`session resume: ${what} in storage falls back to the default image`, async ({ page }) => {
+  test(`session resume: ${what} in storage falls back cleanly to a fresh generated flame`, async ({ page }) => {
     await page.goto('/');
     await appReady(page);
-    const defaultImage = await canvasScreenshot(page);
 
     // Planted by an init script: it runs after the old page's `pagehide` save and
     // before the app reads storage on the new page.
@@ -143,7 +144,7 @@ for (const [what, stored] of UNUSABLE) {
     );
     await page.reload();
     await appReady(page);
-    expect((await canvasScreenshot(page)).equals(defaultImage)).toBe(true);
+    await expect(page.locator('#flame-color-strip')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('button', { name: 'Generate Fractal' })).toBeVisible();
   });
 }

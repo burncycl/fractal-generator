@@ -89,16 +89,20 @@ test('controls: picking a palette and shifting hue both change the picture', asy
   // Four full-canvas screenshots, each waiting on rendered frames: under software GL
   // with the other spec files running beside it, the default 30 s is not enough.
   test.setTimeout(120_000);
+  // App opens on a generated flame; switch to an escape-time fractal to test its 19 palettes.
+  await page.getByRole('button', { name: 'Generate Fractal', exact: true }).click();
+  await page.waitForTimeout(300);
   const before = await canvasScreenshot(page);
 
   // Palette picker: escape-time shows its 19 palettes (11 classic + 8 designed
   // gradients); pick a different one.
   const swatches = panel(page).locator('.fg-palette');
   await expect(swatches).toHaveCount(19);
-  await expect(panel(page).locator('.fg-palette[aria-pressed="true"]')).toHaveAttribute('data-palette', 'spectral');
-  await panel(page).locator('.fg-palette[data-palette="fire"]').click();
-  await expect(panel(page).locator('.fg-palette[aria-pressed="true"]')).toHaveAttribute('data-palette', 'fire');
-  await expect(panel(page).getByText('Palette: fire')).toBeVisible();
+  const initialPalette = await panel(page).locator('.fg-palette[aria-pressed="true"]').getAttribute('data-palette');
+  const nextPalette = initialPalette === 'fire' ? 'spectral' : 'fire';
+  await panel(page).locator(`.fg-palette[data-palette="${nextPalette}"]`).click();
+  await expect(panel(page).locator('.fg-palette[aria-pressed="true"]')).toHaveAttribute('data-palette', nextPalette);
+  await expect(panel(page).getByText(`Palette: ${nextPalette}`)).toBeVisible();
   await page.waitForTimeout(300);
   const afterPalette = await canvasScreenshot(page);
   expect(afterPalette.equals(before)).toBe(false);

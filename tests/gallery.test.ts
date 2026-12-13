@@ -155,6 +155,23 @@ describe('server/galleryApi.mjs', () => {
       expect(data.series).toHaveLength(1);
       expect(data.series[0].seriesId).toBe('run-alpha');
       expect(data.series[0].items).toHaveLength(2);
+
+      // Submitting another tweak of the same generated preset under a DIFFERENT seriesId
+      // (e.g. after a page reload or cross-device edit) merges into the existing series.
+      const p3 = { ...p1, color: { ...p1.color, hueShift: 90 } };
+      const post3 = await mockCall(h2, 'POST', '/api/gallery', { seriesId: 'run-reloaded-tab', preset: p3 });
+      expect(post3.status).toBe(201);
+      const get2 = await mockCall(h2, 'GET', '/api/gallery');
+      const data2 = get2.json as { series: GallerySeries[] };
+      expect(data2.series).toHaveLength(1);
+      expect(data2.series[0].seriesId).toBe('run-alpha');
+      expect(data2.series[0].items).toHaveLength(3);
+
+      // Non-generated presets ("Default") with different seriesIds stay separate.
+      await mockCall(h2, 'POST', '/api/gallery', { seriesId: 'def-1', preset: DEFAULT_PRESET });
+      await mockCall(h2, 'POST', '/api/gallery', { seriesId: 'def-2', preset: { ...DEFAULT_PRESET, view: { ...DEFAULT_PRESET.view, zoom: 2 } } });
+      const get3 = await mockCall(h2, 'GET', '/api/gallery');
+      expect((get3.json as { series: GallerySeries[] }).series).toHaveLength(3);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

@@ -181,6 +181,8 @@ for (const which of ['flame', 'fractal'] as const) {
   });
 
   test(`${which} families: every family can be switched off, and ${generate} greys out until one is chosen`, async ({ page }) => {
+    // Switch to a fast-settling escape-time fractal so we can verify the canvas stays identical.
+    await page.getByRole('button', { name: 'Generate Fractal', exact: true }).click();
     const button = page.getByRole('button', { name: generate, exact: true });
     await expect(button).toBeEnabled();
     const clip = { x: 0, y: 0, width: 420, height: 480 };

@@ -143,6 +143,13 @@ export function initControls(store: Store): () => void {
   const p0 = store.get().preset;
   const r0 = store.get().runtime;
 
+  // Baseline snapshot of the current generated/opened design before any tinkering.
+  // Updated whenever a new design is generated, opened, or loaded from the gallery
+  // (identified by renderer + seed + name).
+  const baselineKeyOf = (p: FractalPreset): string => `${p.renderer}:${p.seed}:${p.name}`;
+  let baselineKey = baselineKeyOf(p0);
+  let baselinePreset: FractalPreset = structuredClone(p0);
+
   // -------------------------------------------------------------------------
   // Proxy objects — Tweakpane binds to these; they are mutated by the panel.
   // Synced FROM store on external changes (Reset, preset load, generators).
@@ -475,9 +482,11 @@ export function initControls(store: Store): () => void {
     label: 'Warp Freq', min: 0.5, max: 10, step: 0.1,
   }).on('change', pushPreset);
 
-  aEffects.addBinding(effectsProxy, 'glow', {
-    label: 'Emission', min: 0, max: 2, step: 0.01,
-  }).on('change', pushPreset);
+  escapeOnly.push(
+    aEffects.addBinding(effectsProxy, 'glow', {
+      label: 'Emission', min: 0, max: 2, step: 0.01,
+    }).on('change', pushPreset),
+  );
 
   aEffects.addBinding(effectsProxy, 'bloomThreshold', {
     label: 'Bloom Thresh', min: 0, max: 1, step: 0.01,
@@ -509,9 +518,24 @@ export function initControls(store: Store): () => void {
     label: 'Speed', min: 0, max: 3, step: 0.01,
   }).on('change', pushPreset);
 
-  aAnim.addBinding(animProxy, 'drift', {
-    label: 'Drift', min: 0, max: 2, step: 0.01,
-  }).on('change', pushPreset);
+  escapeOnly.push(
+    aAnim.addBinding(animProxy, 'drift', {
+      label: 'Drift', min: 0, max: 2, step: 0.01,
+    }).on('change', pushPreset),
+  );
+
+  aAnim.addButton({ title: 'Apply Animation' }).on('click', () => {
+    const isFlame = store.get().preset.renderer === 'flame';
+    animProxy.enabled = true;
+    if (animProxy.speed < 0.5) animProxy.speed = 0.6;
+    if (isFlame) {
+      if (effectsProxy.warp === 0) effectsProxy.warp = 0.25;
+    } else if (animProxy.drift < 0.25 && effectsProxy.warp === 0) {
+      animProxy.drift = 0.35;
+    }
+    pushPreset();
+    refreshPane();
+  });
 
   // ---- Quality ----
   const aQuality = pgAdvanced.addFolder({ title: 'Quality', ...closed });
@@ -544,6 +568,26 @@ export function initControls(store: Store): () => void {
   aExport.addBinding(expProxy, 'timeSample', {
     label: 'Time Sample', min: 0, max: 60, step: 0.1,
   }).on('change', pushPreset);
+
+  const resetToOriginal = (): void => {
+    const currentExport = store.get().preset.export;
+    const restored: FractalPreset = { ...structuredClone(baselinePreset), export: currentExport };
+    syncFromPreset(restored);
+    updatingFromControls = true;
+    store.set({
+      preset: restored,
+      runtime: {
+        ...store.get().runtime,
+        previewMaxIterations: restored.fractal.iterations,
+      },
+    });
+    updatingFromControls = false;
+    paintColorUi(restored);
+    refreshPane();
+  };
+
+  pgSimple.addButton({ title: 'Reset to Original' }).on('click', resetToOriginal);
+  pgAdvanced.addButton({ title: 'Reset to Original' }).on('click', resetToOriginal);
 
   pgAdvanced.addButton({ title: 'Reset to Defaults' }).on('click', () => {
     const reset = structuredClone(DEFAULT_PRESET);
@@ -858,6 +902,11 @@ export function initControls(store: Store): () => void {
   const unsub = store.subscribe(({ preset, runtime }) => {
     if (updatingFromControls) return;
     if (runtime.isDragging) return;  // skip per-pixel panel refresh during canvas drag
+    const nextKey = baselineKeyOf(preset);
+    if (nextKey !== baselineKey) {
+      baselineKey = nextKey;
+      baselinePreset = structuredClone(preset);
+    }
     syncFromPreset(preset);
     paintColorUi(preset);
     runtimeProxy.previewSsaa = runtime.previewSsaa;

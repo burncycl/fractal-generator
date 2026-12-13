@@ -9,6 +9,11 @@ const MAX_ITEMS_PER_SERIES = 20;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 30;
 const SERIES_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+// Generated designs are named "<Family> #<32-bit seed>". Matching on (renderer, seed, name)
+// ensures tweaks to the same generated design still join its series even after a page reload,
+// local JSON re-open, or cross-device edit. Non-generated names (e.g. "Default") only group
+// by explicit seriesId.
+const GENERATED_NAME_RE = /^.+ #\d+$/;
 
 function canonicalJSON(val) {
   if (val === null || typeof val !== 'object') return JSON.stringify(val);
@@ -53,14 +58,42 @@ export async function createGalleryHandler(opts = {}) {
   /** @type {Array<{ seriesId: string, createdAt: string, updatedAt: string, items: Array<{ id: string, createdAt: string, preset: unknown }> }>} */
   let seriesList = [];
 
+  let mergedOnBoot = false;
   if (filePath) {
     try {
       const raw = await readFile(filePath, 'utf8');
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed?.series)) {
-        seriesList = parsed.series.filter(
-          s => isPlainObj(s) && typeof s.seriesId === 'string' && Array.isArray(s.items),
+        const loaded = parsed.series.filter(
+          s => isPlainObj(s) && typeof s.seriesId === 'string' && Array.isArray(s.items) && s.items.length > 0,
         );
+        // Auto-merge any existing separate series that share the same generated
+        // (renderer, seed, name) so legacy splits heal automatically on restart.
+        for (const s of loaded) {
+          const genItem = s.items.find(it => it?.preset && GENERATED_NAME_RE.test(String(it.preset.name ?? '')));
+          const existing = genItem
+            ? seriesList.find(t => t.items.some(it =>
+                it?.preset
+                && it.preset.renderer === genItem.preset.renderer
+                && it.preset.seed === genItem.preset.seed
+                && it.preset.name === genItem.preset.name,
+              ))
+            : null;
+          if (existing) {
+            mergedOnBoot = true;
+            const seen = new Set(existing.items.map(it => it.id));
+            for (const it of s.items) {
+              if (!seen.has(it.id)) { existing.items.push(it); seen.add(it.id); }
+            }
+            existing.items.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+            existing.items = existing.items.slice(-MAX_ITEMS_PER_SERIES);
+            existing.createdAt = existing.items[0].createdAt;
+            existing.updatedAt = existing.items[existing.items.length - 1].createdAt;
+          } else {
+            seriesList.push({ ...s, items: [...s.items] });
+          }
+        }
+        seriesList.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
       }
     } catch {
       // Missing or unreadable file on first boot — start empty.
@@ -82,6 +115,8 @@ export async function createGalleryHandler(opts = {}) {
     });
     return writeChain;
   };
+
+  if (mergedOnBoot) await persist();
 
   /** @type {Map<string, number[]>} */
   const rateBuckets = new Map();
@@ -172,7 +207,15 @@ export async function createGalleryHandler(opts = {}) {
 
       const nowIso = new Date().toISOString();
       const id = fnv1a32(canonicalJSON(body.preset));
-      const idx = seriesList.findIndex(s => s.seriesId === body.seriesId);
+      let idx = seriesList.findIndex(s => s.seriesId === body.seriesId);
+      if (idx < 0 && GENERATED_NAME_RE.test(body.preset.name)) {
+        idx = seriesList.findIndex(s => s.items.some(item =>
+          item.preset
+          && item.preset.renderer === body.preset.renderer
+          && item.preset.seed === body.preset.seed
+          && item.preset.name === body.preset.name,
+        ));
+      }
       let updated;
 
       if (idx >= 0) {
@@ -196,7 +239,8 @@ export async function createGalleryHandler(opts = {}) {
         };
       }
 
-      seriesList = [updated, ...seriesList.filter(s => s.seriesId !== body.seriesId)]
+      const targetSeriesId = updated.seriesId;
+      seriesList = [updated, ...seriesList.filter(s => s.seriesId !== targetSeriesId)]
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, MAX_SERIES);
 

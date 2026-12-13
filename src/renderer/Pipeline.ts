@@ -191,7 +191,11 @@ export class Pipeline {
           this._dePass.apply(tmpAccum, genome, tmpDe);
           tonemapSrc = tmpDe;
         }
-        this._tonemapPass.tonemap(tonemapSrc, genome, spp, scene);
+        this._tonemapPass.tonemap(tonemapSrc, genome, spp, scene, {
+          amount: preset.effects.warp,
+          freq:   preset.effects.warpFreq,
+          time:   runtime.simTime ?? 0,
+        });
       } finally {
         tmpAccum.dispose();
         tmpDe.dispose();
@@ -321,7 +325,11 @@ export class Pipeline {
           this._flameDeCount = -1;   // cache is stale once DE is bypassed (drag)
         }
         const spp = tonemapCount / (effectiveW * effectiveH);
-        this._tonemapPass.tonemap(tonemapSrc, genome, spp, rt.scene);
+        this._tonemapPass.tonemap(tonemapSrc, genome, spp, rt.scene, {
+          amount: preset.effects.warp,
+          freq:   preset.effects.warpFreq,
+          time:   runtime.simTime ?? 0,
+        });
       } else {
         // Flame requested but unsupported (rgba8, no float RT) — clear to black rather
         // than silently rendering the escape-time fractal (spec Phase 4 graceful degrade).

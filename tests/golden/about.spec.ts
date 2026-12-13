@@ -87,6 +87,8 @@ test('about: closes with ×, with Escape, with the footer button, and by clickin
 });
 
 test('about: the app behind is untouched by opening and closing it', async ({ page }) => {
+  // Switch to an escape-time fractal so the canvas settles quickly (flames refine for ~20s).
+  await page.getByRole('button', { name: 'Generate Fractal', exact: true }).click();
   const picture = (): Promise<Buffer> => page.screenshot({ clip: { x: 120, y: 60, width: 300, height: 300 } });
   // Let progressive escape-time AA finish its 16 frames before snapshotting.
   let before = await picture();

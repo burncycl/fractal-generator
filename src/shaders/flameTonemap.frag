@@ -36,6 +36,11 @@ uniform float uGamma;
 uniform float uGammaThreshold;
 uniform float uVibrancy;
 uniform float uHighlightPower;
+uniform float uWarp;         // 0 = exact no-op (golden stability)
+uniform float uWarpFreq;
+uniform float uTime;
+
+#include "core/warp.glsl"
 
 in vec2 v_uv;
 out vec4 fragColor;
@@ -53,8 +58,34 @@ float gammaMap(float x) {
     return pow(x, invGamma);
 }
 
+// Manual bilinear sample from nearest-filtered float RT_accum so domain warp
+// stays silky smooth without needing OES_texture_float_linear.
+vec4 sampleBilinear(sampler2D tex, vec2 uv) {
+    vec2 sz = vec2(textureSize(tex, 0));
+    vec2 fc = clamp(uv, vec2(0.0), vec2(1.0)) * sz - 0.5;
+    ivec2 i0 = ivec2(floor(fc));
+    vec2  f  = fract(fc);
+    ivec2 mx = ivec2(sz) - 1;
+    ivec2 p00 = clamp(i0,                ivec2(0), mx);
+    ivec2 p10 = clamp(i0 + ivec2(1, 0),  ivec2(0), mx);
+    ivec2 p01 = clamp(i0 + ivec2(0, 1),  ivec2(0), mx);
+    ivec2 p11 = clamp(i0 + ivec2(1, 1),  ivec2(0), mx);
+    vec4 c00 = texelFetch(tex, p00, 0);
+    vec4 c10 = texelFetch(tex, p10, 0);
+    vec4 c01 = texelFetch(tex, p01, 0);
+    vec4 c11 = texelFetch(tex, p11, 0);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
 void main() {
-    vec4  texel = texture(uAccum, v_uv);
+    vec4 texel;
+    if (uWarp > 0.0) {
+        vec2 p = v_uv * 2.0 - 1.0;
+        p = domainWarp(p, uWarp * 0.35, uWarpFreq, uTime);
+        texel = sampleBilinear(uAccum, p * 0.5 + 0.5);
+    } else {
+        texel = texture(uAccum, v_uv);
+    }
     float d     = max(texel.a, 0.0);
     if (d <= 0.0) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);
