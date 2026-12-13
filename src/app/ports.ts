@@ -1,5 +1,6 @@
 import type { FractalPreset } from './preset.js';
 import type { ExportOptions } from '../renderer/Renderer.js';
+import type { GeneratorSettings } from './generatorSettings.js';
 
 export type { FractalPreset, ExportOptions };
 
@@ -18,6 +19,15 @@ export interface PresetStore {
   save(preset: FractalPreset): void;
   list?(): string[];
   remove?(name: string): void;
+}
+
+// GeneratorSettingsStore — the user's generator preferences (which families the
+// Generate buttons may draw from). Separate from PresetStore on purpose: these
+// are preferences, never image state. Adapter: localStorage.
+// `load` never fails: unreadable storage yields the defaults.
+export interface GeneratorSettingsStore {
+  load(): GeneratorSettings;
+  save(settings: GeneratorSettings): void;
 }
 
 // Exporter — turn a preset into an encoded image Blob.

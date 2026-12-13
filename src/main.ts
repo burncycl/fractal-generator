@@ -2,6 +2,7 @@ import { RENDERER_CONTEXT_ATTRS } from './renderer/Renderer.js';
 import { WebGL2Renderer } from './renderer/backends/WebGL2Renderer.js';
 import { App } from './app/App.js';
 import { LocalStoragePresetStore } from './app/adapters/localStoragePresetStore.js';
+import { LocalStorageGeneratorSettingsStore } from './app/adapters/localStorageGeneratorSettingsStore.js';
 import { ExportService } from './renderer/ExportService.js';
 import { RafClock } from './app/adapters/rafClock.js';
 
@@ -10,7 +11,7 @@ import { RafClock } from './app/adapters/rafClock.js';
 // See AD-10 and § Inlined contracts → "Bootstrap & single-context ownership".
 // ---------------------------------------------------------------------------
 
-const appRoot = document.querySelector<HTMLDivElement>('#app')!;
+const appRoot = document.querySelector<HTMLElement>('#app')!;
 const canvas  = document.querySelector<HTMLCanvasElement>('#fractal-canvas')!;
 
 let gl: WebGL2RenderingContext | null = null;
@@ -41,6 +42,8 @@ if (!gl) {
   const exporter    = new ExportService(renderer);
   const clock       = new RafClock();
 
-  const app = new App(canvas, { renderer, presetStore, exporter, clock });
+  const generatorSettings = new LocalStorageGeneratorSettingsStore();
+
+  const app = new App(canvas, { renderer, presetStore, generatorSettings, exporter, clock });
   await app.init();
 }

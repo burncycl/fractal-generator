@@ -1,11 +1,13 @@
 import type { Renderer } from '../renderer/Renderer.js';
-import type { PresetStore, Exporter, Clock } from './ports.js';
+import type { PresetStore, GeneratorSettingsStore, Exporter, Clock } from './ports.js';
 import type { FractalPreset } from './preset.js';
 import { DEFAULT_PRESET } from './preset.js';
 import { DEFAULT_RUNTIME, computeDragStart, computeDragEnd } from './runtime.js';
 import { Store } from './store.js';
 import { initControls } from '../ui/controls.js';
 import { initPresetPanel } from '../ui/presetPanel.js';
+import { initProgressIndicator, type ProgressIndicator } from '../ui/progressIndicator.js';
+import { initFamilyCaption } from '../ui/familyCaption.js';
 
 // Fixed dimensions for the test-only __renderToPng hook (golden harness).
 const GOLDEN_W = 400;
@@ -18,6 +20,8 @@ export class App {
   private _store!: Store;
   private _disposeControls:      (() => void) | null = null;
   private _disposePresetPanel:   (() => void) | null = null;
+  private _progressIndicator:    ProgressIndicator | null = null;
+  private _disposeFamilyCaption: (() => void) | null = null;
   private _unsubscribeClock:     (() => void) | null = null;
 
   // Drag-pan state: origin position + complex-plane center at drag start.
@@ -33,6 +37,7 @@ export class App {
     private readonly deps: {
       renderer: Renderer;
       presetStore: PresetStore;
+      generatorSettings: GeneratorSettingsStore;
       exporter: Exporter;
       clock: Clock;
     },
@@ -81,9 +86,21 @@ export class App {
     this.canvas.addEventListener('mouseleave', this._onMouseUp);
     this.canvas.style.cursor = 'grab';
 
-    // Tweakpane controls (pass caps so WebP is conditionally offered — decision #5).
-    this._disposeControls    = initControls(this._store, caps);
-    this._disposePresetPanel = initPresetPanel(this._store, this.deps.presetStore, this.deps.exporter, caps);
+    // Control panel + action bar.
+    this._disposeControls    = initControls(this._store);
+    this._disposePresetPanel = initPresetPanel(this._store, {
+      exporter: this.deps.exporter, caps, clock,
+      generatorSettings: this.deps.generatorSettings,
+    });
+
+    // Resume-where-you-left-off: the current design is saved through the
+    // PresetStore port when the page is hidden or closed (there is no manual
+    // "save to browser" button). Not on every store change — that fires per
+    // drag mousemove.
+    window.addEventListener('pagehide', this._saveSession);
+    document.addEventListener('visibilitychange', this._saveSession);
+    this._progressIndicator  = initProgressIndicator();
+    this._disposeFamilyCaption = initFamilyCaption(this._store);
 
     // Test-only hook for the golden harness: renders at fixed size and PNG-encodes.
     // Exposed only in dev builds; Playwright runs against `npm run dev` (import.meta.env.DEV = true).
@@ -118,6 +135,10 @@ export class App {
     this._unsubscribeClock?.();
     this._disposeControls?.();
     this._disposePresetPanel?.();
+    this._progressIndicator?.dispose();
+    this._disposeFamilyCaption?.();
+    window.removeEventListener('pagehide', this._saveSession);
+    document.removeEventListener('visibilitychange', this._saveSession);
     this._resizeObserver?.disconnect();
     this.deps.renderer.dispose();
     this.canvas.removeEventListener('mousedown', this._onMouseDown);
@@ -172,6 +193,12 @@ export class App {
   // Internal
   // ---------------------------------------------------------------------------
 
+  private _saveSession = (e: Event): void => {
+    // visibilitychange fires both ways; only the "hidden" edge is a save point.
+    if (e.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
+    this.deps.presetStore.save(this._store.get().preset);
+  };
+
   private _resizeTo(w: number, h: number): void {
     if (w < 1 || h < 1) return;
     this.deps.renderer.resize(w, h);
@@ -202,6 +229,10 @@ export class App {
     // When disabled: _simTime is held (not advanced, not reset — clean freeze, B2).
 
     renderer.renderFrame(preset, { ...runtime, simTime: this._simTime });
+
+    // Progress is read straight off the port and never enters the Store: it
+    // changes almost every frame, and a store write would wake every subscriber.
+    this._progressIndicator?.update(renderer.getRenderProgress());
   }
 
   private _showQualityNote(): void {

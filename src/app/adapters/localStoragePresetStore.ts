@@ -2,7 +2,8 @@ import type { PresetStore } from '../ports.js';
 import type { FractalPreset } from '../preset.js';
 import { loadPreset } from '../../schema/migrations.js';
 
-// The ONLY file in the codebase that accesses localStorage directly (AD-9).
+// One of the only two files that access localStorage directly (AD-9); the other is
+// localStorageGeneratorSettingsStore. Everything else goes through a port.
 const STORAGE_KEY = 'fractal-generator:preset';
 
 export class LocalStoragePresetStore implements PresetStore {
