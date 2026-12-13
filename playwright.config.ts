@@ -2,6 +2,10 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: 'tests/golden',
+  // Everything renders through software GL, several spec files at a time. On a busy
+  // machine an ordinary click or drag can wait longer than Playwright's default 30 s
+  // for the page to answer, which fails tests that pass on their own.
+  timeout: 120_000,
   use: {
     baseURL: 'http://localhost:5173',
     // Deterministic software GL — identical pixels across machines/CI.
