@@ -3,6 +3,7 @@ import type { PresetStore, GeneratorSettingsStore, Exporter, Clock, GalleryStore
 import { SeriesTracker, findMatchingSeriesId } from './gallery.js';
 import { isMobileViewport, detectDeviceExportSize } from './viewport.js';
 import { zoomAroundAnchor } from './zoomMath.js';
+import { dragView } from './viewNav.js';
 import type { FractalPreset } from './preset.js';
 import { DEFAULT_PRESET } from './preset.js';
 import { DEFAULT_RUNTIME, computeDragStart, computeDragEnd } from './runtime.js';
@@ -277,18 +278,16 @@ export class App {
 
     if (!this._dragOrigin) return;
     const { preset } = this._store.get();
-    const H    = Math.max(this.canvas.clientHeight, 1);
-    const zoom = preset.view.zoom;
-    // Map pixel delta → complex-plane delta (see fractal.frag coordinate mapping).
-    // Drag right → center.x decreases (content follows finger).
-    // Drag down  → center.y increases (CSS Y is inverted vs GL Y).
-    const newCenter: [number, number] = [
-      this._dragOrigin.cx - (2 * (e.clientX - this._dragOrigin.x)) / (H * zoom),
-      this._dragOrigin.cy + (2 * (e.clientY - this._dragOrigin.y)) / (H * zoom),
-    ];
-    this._store.set({
-      preset: { ...preset, view: { ...preset.view, center: newCenter } },
-    });
+    // Pixel delta → plane delta through the view's zoom *and* rotation (see the
+    // fractal.frag coordinate mapping), so the picture follows the pointer whichever
+    // way it has been turned.
+    const view = dragView(
+      { ...preset.view, center: [this._dragOrigin.cx, this._dragOrigin.cy] },
+      e.clientX - this._dragOrigin.x,
+      e.clientY - this._dragOrigin.y,
+      this.canvas.clientHeight,
+    );
+    this._store.set({ preset: { ...preset, view } });
   };
 
   private _onPointerUp = (e: PointerEvent): void => {
