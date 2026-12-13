@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes how the fractal background generator is structured. For how to
-run it, see `README.md`; for agent working conventions, see `AGENTS.md`.
+run it, see [development.md](development.md); for agent working conventions, see [AGENTS.md](../AGENTS.md).
 
 ## Overview
 
@@ -294,4 +294,4 @@ breaks both determinism and the golden tests.
   (`WebGPURenderer.ts`), which would implement the same interface and pass golden-image
   conformance against the WebGL2 baseline.
 - Planned post-MVP: in-shader layer blending, headless batch renderer (CI-matched
-  goldens), and a WebGPU-compute fractal-flame renderer. See README "Roadmap".
+  goldens), and a WebGPU-compute fractal-flame renderer. See [Roadmap](rendering.md#roadmap--webgpu-path).

@@ -1,7 +1,7 @@
 # AGENTS.md
 
-Guidance for AI agents working in this repository. See `ARCHITECTURE.md` for how the
-code is structured and `README.md` for how to run it.
+Guidance for AI agents working in this repository. See `docs/architecture.md` for how the
+code is structured and `docs/development.md` for how to run it.
 
 ## Project
 
