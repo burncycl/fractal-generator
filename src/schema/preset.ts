@@ -119,6 +119,15 @@ const ColorConfigSchema = z.object({
   contrast:       z.number(),
   brightness:     z.number(),
   gamma:          z.number(),
+  // Additive, optional (no version bump): absent = neutral.
+  hueShift:       z.number().min(-180).max(180).optional(),
+  saturation:     z.number().min(0).max(2).optional(),
+  paletteSpace:   z.enum(['linear', 'display']).optional(),
+  paletteWrap:    z.enum(['repeat', 'mirror']).optional(),
+  edgeWidth:      z.number().min(0).max(8).optional(),
+  halo:           z.number().min(0).max(2).optional(),
+  stripeDensity:  z.number().min(0).max(24).optional(),
+  stripeAmount:   z.number().min(0).max(1).optional(),
 });
 
 const EffectsConfigSchema = z.object({
@@ -145,7 +154,7 @@ const QualityConfigSchema = z.object({
 const ExportConfigSchema = z.object({
   width:      z.number().int().positive(),
   height:     z.number().int().positive(),
-  format:     z.enum(['png', 'webp']),
+  format:     z.enum(['png', 'jpeg']),
   timeSample: z.number(),
 });
 

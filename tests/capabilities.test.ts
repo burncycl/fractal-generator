@@ -95,6 +95,28 @@ describe('detectCapabilities — supportsHighResExport', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Capability shape — no encoder probe (JPEG/PNG encode needs no capability gate)
+// ---------------------------------------------------------------------------
+
+describe('detectCapabilities — shape', () => {
+  it('still returns a Promise (async signature kept for callers)', () => {
+    expect(detectCapabilities(makeGl([]))).toBeInstanceOf(Promise);
+  });
+
+  it('reports exactly the GL-derived fields, with no image-encoder probe field', async () => {
+    const caps = await detectCapabilities(makeGl(['OES_texture_float_linear']));
+    expect(Object.keys(caps).sort()).toEqual([
+      'colorTargetPrecision',
+      'maxRenderbufferSize',
+      'maxTextureSize',
+      'supportsFloatLinearFiltering',
+      'supportsHighResExport',
+    ]);
+    expect(caps.supportsFloatLinearFiltering).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // AD-10: getContext('webgl2') must appear in exactly one source file
 // ---------------------------------------------------------------------------
 

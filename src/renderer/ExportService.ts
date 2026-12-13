@@ -3,6 +3,10 @@ import type { Renderer, ExportOptions } from './Renderer.js';
 import type { FractalPreset } from '../app/preset.js';
 import { ExportSizeError } from '../app/ports.js';
 
+// Encoder quality for JPEG export (0..1). High enough that fine flame filaments and
+// smooth gradients survive without visible blocking.
+export const JPEG_QUALITY = 0.95;
+
 // ExportService — Exporter port adapter (AD-9).
 // Wraps Renderer.renderToBuffer (Phase 6) and encodes the result to a Blob via OffscreenCanvas.
 // This is the ONLY place that calls renderToBuffer for export; Phase 9 introduces no new pixel path.
@@ -42,12 +46,14 @@ export class ExportService implements Exporter {
     id.data.set(buf.data);
     ctx.putImageData(id, 0, 0);
 
-    // Encode: prefer WebP only when capability-probed (decision #5). If the runtime
-    // WebP encode still fails, fall back to PNG (spec Phase 9). The UI inspects the
+    // Encode: JPEG at JPEG_QUALITY when requested. An engine that cannot encode JPEG
+    // either throws or silently hands back a blob of another type (PNG), so both are
+    // treated as failure and the export falls back to PNG. The UI inspects the
     // returned blob.type and notifies the user when a fallback occurred.
-    if (format === 'webp' && caps.supportsWebPEncode) {
+    if (format === 'jpeg') {
       try {
-        return await oc.convertToBlob({ type: 'image/webp' });
+        const blob = await oc.convertToBlob({ type: 'image/jpeg', quality: JPEG_QUALITY });
+        if (blob.type === 'image/jpeg') return blob;
       } catch {
         // fall through to PNG
       }

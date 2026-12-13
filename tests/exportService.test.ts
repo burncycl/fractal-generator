@@ -1,16 +1,20 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { ExportService } from '../src/renderer/ExportService.js';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { ExportService, JPEG_QUALITY } from '../src/renderer/ExportService.js';
 import { ExportSizeError } from '../src/app/ports.js';
 import { DEFAULT_PRESET } from '../src/app/preset.js';
 import type { Renderer, RendererCapabilities, ExportOptions } from '../src/renderer/Renderer.js';
 
 // ---------------------------------------------------------------------------
-// ExportService runtime behavior — encode + WebP→PNG fallback (Phase 9).
+// ExportService runtime behavior — encode + JPEG→PNG fallback (Phase 9).
 // The node env has no canvas APIs, so we stub OffscreenCanvas/ImageData. The
-// stub's convertToBlob can be told to fail for WebP to exercise the fallback.
+// stub's convertToBlob records every encode request and can be told to make the
+// JPEG encode throw, or to silently hand back a PNG blob (what an engine without
+// a JPEG encoder does), to exercise the fallback.
 // ---------------------------------------------------------------------------
 
-let webpShouldFail = false;
+type JpegBehaviour = 'ok' | 'throw' | 'silent-png';
+let jpegBehaviour: JpegBehaviour = 'ok';
+let encodeCalls: Array<{ type: string; quality?: number }> = [];
 
 class FakeImageData {
   data: Uint8ClampedArray;
@@ -24,9 +28,13 @@ class FakeOffscreenCanvas {
   getContext(): { putImageData(): void } {
     return { putImageData(): void {} };
   }
-  async convertToBlob({ type }: { type: string }): Promise<Blob> {
-    if (type === 'image/webp' && webpShouldFail) {
-      throw new Error('simulated runtime WebP encode failure');
+  async convertToBlob({ type, quality }: { type: string; quality?: number }): Promise<Blob> {
+    encodeCalls.push({ type, quality });
+    if (type === 'image/jpeg' && jpegBehaviour === 'throw') {
+      throw new Error('simulated runtime JPEG encode failure');
+    }
+    if (type === 'image/jpeg' && jpegBehaviour === 'silent-png') {
+      return new Blob([new Uint8Array([0])], { type: 'image/png' });
     }
     return new Blob([new Uint8Array([0])], { type });
   }
@@ -48,13 +56,17 @@ afterAll(() => {
   g['ImageData'] = savedID;
 });
 
-function makeRenderer(supportsWebPEncode: boolean): Renderer {
+beforeEach(() => {
+  jpegBehaviour = 'ok';
+  encodeCalls = [];
+});
+
+function makeRenderer(): Renderer {
   const caps: RendererCapabilities = {
     maxTextureSize: 8192,
     maxRenderbufferSize: 8192,
     colorTargetPrecision: 'rgba32f',
     supportsFloatLinearFiltering: true,
-    supportsWebPEncode,
     supportsHighResExport: true,
   };
   return {
@@ -62,6 +74,7 @@ function makeRenderer(supportsWebPEncode: boolean): Renderer {
     init: async () => {},
     resize: () => {},
     renderFrame: () => {},
+    getRenderProgress: () => ({ phase: 'done', fraction: 1 }),
     renderToBuffer: async (_preset, options: ExportOptions) => ({
       width: options.width,
       height: options.height,
@@ -72,49 +85,65 @@ function makeRenderer(supportsWebPEncode: boolean): Renderer {
   };
 }
 
-const opts = (format: 'png' | 'webp'): ExportOptions => ({
+const opts = (format: 'png' | 'jpeg'): ExportOptions => ({
   width: 32, height: 32, ssaa: 1, format, timeSample: 0,
 });
 
-describe('ExportService — encode + WebP fallback (Phase 9)', () => {
-  it('encodes WebP when supported and the runtime encode succeeds', async () => {
-    webpShouldFail = false;
-    const svc = new ExportService(makeRenderer(true));
-    const blob = await svc.export(DEFAULT_PRESET, opts('webp'));
-    expect(blob.type).toBe('image/webp');
+describe('ExportService — encode + JPEG fallback (Phase 9)', () => {
+  it('encodes JPEG when the runtime encode succeeds', async () => {
+    const svc = new ExportService(makeRenderer());
+    const blob = await svc.export(DEFAULT_PRESET, opts('jpeg'));
+    expect(blob.type).toBe('image/jpeg');
   });
 
-  it('falls back to PNG when the runtime WebP encode fails', async () => {
-    webpShouldFail = true;
-    const svc = new ExportService(makeRenderer(true));
-    const blob = await svc.export(DEFAULT_PRESET, opts('webp'));
+  it('requests the JPEG encode at quality 0.95', async () => {
+    expect(JPEG_QUALITY).toBe(0.95);
+    const svc = new ExportService(makeRenderer());
+    await svc.export(DEFAULT_PRESET, opts('jpeg'));
+    expect(encodeCalls).toEqual([{ type: 'image/jpeg', quality: 0.95 }]);
+  });
+
+  it('falls back to PNG when the runtime JPEG encode fails', async () => {
+    jpegBehaviour = 'throw';
+    const svc = new ExportService(makeRenderer());
+    const blob = await svc.export(DEFAULT_PRESET, opts('jpeg'));
     expect(blob.type).toBe('image/png');
+    expect(encodeCalls.map(c => c.type)).toEqual(['image/jpeg', 'image/png']);
   });
 
-  it('uses PNG when WebP is unsupported, without attempting a WebP encode', async () => {
-    webpShouldFail = true;  // would throw if WebP were attempted
-    const svc = new ExportService(makeRenderer(false));
-    const blob = await svc.export(DEFAULT_PRESET, opts('webp'));
+  it('falls back to PNG when the JPEG encode returns a non-JPEG blob', async () => {
+    jpegBehaviour = 'silent-png';
+    const svc = new ExportService(makeRenderer());
+    const blob = await svc.export(DEFAULT_PRESET, opts('jpeg'));
     expect(blob.type).toBe('image/png');
+    expect(encodeCalls.map(c => c.type)).toEqual(['image/jpeg', 'image/png']);
   });
 
-  it('encodes PNG for a PNG request', async () => {
-    webpShouldFail = false;
-    const svc = new ExportService(makeRenderer(true));
+  it('encodes PNG for a PNG request, without attempting a JPEG encode', async () => {
+    jpegBehaviour = 'throw';  // would throw if JPEG were attempted
+    const svc = new ExportService(makeRenderer());
     const blob = await svc.export(DEFAULT_PRESET, opts('png'));
     expect(blob.type).toBe('image/png');
+    expect(encodeCalls).toEqual([{ type: 'image/png', quality: undefined }]);
   });
 });
 
 describe('ExportService — size guards (Phase 9)', () => {
   it('rejects sizes beyond the 4K cap with ExportSizeError', async () => {
-    const svc = new ExportService(makeRenderer(true));
+    const svc = new ExportService(makeRenderer());
     await expect(svc.export(DEFAULT_PRESET, { ...opts('png'), width: 5000, height: 3000 }))
       .rejects.toBeInstanceOf(ExportSizeError);
   });
 
+  it('applies the same size guard to a JPEG request, before any encode', async () => {
+    const svc = new ExportService(makeRenderer());
+    await expect(svc.export(DEFAULT_PRESET, { ...opts('jpeg'), width: 5000, height: 3000 }))
+      .rejects.toBeInstanceOf(ExportSizeError);
+    expect(encodeCalls).toEqual([]);
+  });
+
   it('rejects when render size exceeds the GPU limit', async () => {
-    const svc = new ExportService(makeRenderer(true));
+    const svc = new ExportService(makeRenderer());
     // 3840 * ssaa 4 = 15360 > 8192 GPU limit
     await expect(svc.export(DEFAULT_PRESET, { ...opts('png'), width: 3840, height: 2160, ssaa: 4 }))
       .rejects.toBeInstanceOf(ExportSizeError);

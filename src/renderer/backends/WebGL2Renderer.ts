@@ -1,4 +1,5 @@
-import type { Renderer, RendererCapabilities, ExportOptions, ImageBuffer } from '../Renderer.js';
+import type { Renderer, RendererCapabilities, RenderProgress, ExportOptions, ImageBuffer } from '../Renderer.js';
+import { RENDER_DONE } from '../renderProgress.js';
 import type { FractalPreset } from '../../app/preset.js';
 import type { RuntimeState } from '../../app/runtime.js';
 import { detectCapabilities } from '../capabilities.js';
@@ -39,6 +40,10 @@ export class WebGL2Renderer implements Renderer {
 
   renderFrame(preset: FractalPreset, runtime: RuntimeState): void {
     this._pipeline?.render(preset, runtime, this._width, this._height);
+  }
+
+  getRenderProgress(): RenderProgress {
+    return this._pipeline?.getProgress() ?? RENDER_DONE;
   }
 
   // renderToBuffer — offscreen, full-pipeline render (G4, G5, G7).

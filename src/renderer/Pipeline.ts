@@ -1,6 +1,7 @@
 import type { FractalPreset } from '../app/preset.js';
 import type { RuntimeState } from '../app/runtime.js';
-import type { RendererCapabilities } from './Renderer.js';
+import type { RendererCapabilities, RenderProgress } from './Renderer.js';
+import { flameProgress, RENDER_DONE } from './renderProgress.js';
 import { RenderTarget, selectRTPrecision, selectRTFilter } from './RenderTarget.js';
 import { FractalPass } from './passes/FractalPass.js';
 import { BloomPrefilterPass } from './passes/BloomPrefilterPass.js';
@@ -93,6 +94,9 @@ export class Pipeline {
   // frames rendered since — see the DE cache note in render().
   private _flameDeCount = -1;
   private _flameFramesSinceDe = 0;
+  // Coarse progress of the last interactive frame (phase + fraction only). The
+  // one thing derived from the counters above that leaves the renderer.
+  private _progress: RenderProgress = RENDER_DONE;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -259,6 +263,11 @@ export class Pipeline {
           this._flamePass.accumulate(samples, batch, genome.palette, this._rtAccum);
           this._flameAccumCount += batch;
         }
+        // Reported against the full-quality targets even while dragging, so a
+        // drag preview reads as an early, paused render rather than a finished one.
+        this._progress = flameProgress(
+          this._flameAccumCount, resTarget, resTarget * FLAME_REFINE_FACTOR,
+        );
 
         // DE → tonemap → RT_scene. DE is skipped while dragging (its adaptive
         // kernel is the most expensive pass) — the raw histogram is good enough
@@ -296,10 +305,12 @@ export class Pipeline {
         // Flame requested but unsupported (rgba8, no float RT) — clear to black rather
         // than silently rendering the escape-time fractal (spec Phase 4 graceful degrade).
         this._clearScene(rt.scene);
+        this._progress = RENDER_DONE;
       }
     } else {
       // ---------- Escape-time fractal path (unchanged) ----------
       this._fractalPass.render(preset, runtime, effectiveW, effectiveH, rt.scene);
+      this._progress = RENDER_DONE;   // complete within this frame
     }
 
     // 2–3. Bloom (skipped while dragging — decision #8; GradePass receives null bloom)
@@ -313,6 +324,11 @@ export class Pipeline {
 
     // 5. PresentPass → canvas
     this._presentPass.render(rt.graded, canvasW, canvasH, null);
+  }
+
+  /** Coarse progress of the most recent `render()` call. Read-only. */
+  getProgress(): RenderProgress {
+    return this._progress;
   }
 
   private _reallocRTs(w: number, h: number): void {

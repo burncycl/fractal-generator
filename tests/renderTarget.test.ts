@@ -11,7 +11,6 @@ function mockCaps(
     maxRenderbufferSize: 4096,
     colorTargetPrecision: precision,
     supportsFloatLinearFiltering: floatLinear,
-    supportsWebPEncode: false,
     supportsHighResExport: true,
   };
 }

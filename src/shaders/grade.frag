@@ -14,6 +14,8 @@ uniform float uContrast;          // multiplicative, neutral 1.0
 uniform float uBrightness;        // multiplicative, neutral 1.0
 uniform int   uTonemap;           // 0=aces, 1=reinhard, 2=none
 uniform float uGamma;             // artistic trim, neutral 1.0 (NOT display encode — G5)
+uniform float uHueShift;          // radians, neutral 0.0
+uniform float uSaturation;        // neutral 1.0 (0 = greyscale)
 uniform float uVignette;          // 0 = no darkening
 uniform float uGrain;             // 0 = no noise
 uniform float uSeed;              // preset.seed → deterministic grain per-pixel (G4)
@@ -30,9 +32,20 @@ vec3 reinhardTonemap(vec3 x) {
     return x / (x + vec3(1.0));
 }
 
+// Hue rotation about the grey axis (Rodrigues), then saturation about Rec.709 luma.
+vec3 hueSaturate(vec3 c, float angle, float sat) {
+    const vec3 k = vec3(0.57735026919);
+    float ca = cos(angle);
+    float sa = sin(angle);
+    c = c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return mix(vec3(luma), c, sat);
+}
+
 // -----------------------------------------------------------------
 // Grade pipeline (spec order, §Pipeline, Phase 4):
-//   composite → contrast → brightness → tonemap → gamma → vignette → grain
+//   composite → contrast → brightness → tonemap → gamma → hue/saturation
+//   → vignette → grain
 // -----------------------------------------------------------------
 
 // Grain hash — derived ONLY from uSeed + gl_FragCoord (G4: NOT time-dependent).
@@ -65,6 +78,12 @@ void main() {
 
     // 5. Artistic gamma trim (neutral 1.0 → identity; NOT sRGB encode — G5)
     rgb = pow(max(rgb, 0.0), vec3(1.0 / max(uGamma, 0.001)));
+
+    // 5b. Hue / saturation trim. Skipped entirely at the neutral values so presets
+    //     that do not use it render byte-identically to before it existed.
+    if (uHueShift != 0.0 || uSaturation != 1.0) {
+        rgb = clamp(hueSaturate(rgb, uHueShift, uSaturation), 0.0, 1.0);
+    }
 
     // 6. Vignette — darkens edges; 0 = no effect
     vec2 uvC = v_uv - 0.5;

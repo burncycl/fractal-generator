@@ -3,7 +3,9 @@ export type ColorMode  = 'smoothIter' | 'distanceEstimate' | 'orbitTrap';
 export type Tonemap    = 'aces' | 'reinhard' | 'none';
 export type PaletteName =
   | 'spectral' | 'neon' | 'aurora' | 'fire' | 'ice' | 'monochrome'
-  | 'cyberpunk' | 'deep-space' | 'pastel' | 'high-contrast' | 'aurora-fire';
+  | 'cyberpunk' | 'deep-space' | 'pastel' | 'high-contrast' | 'aurora-fire'
+  // Designed gradients (display-referred; see shaders/palettes.ts).
+  | 'midnight-gold' | 'ember' | 'lagoon' | 'coral-reef' | 'electric' | 'frost' | 'orchid' | 'rust-sky';
 
 // Apophysis cmap LUT palettes (flame-only). `cmap-<original-index>`; runtime-validated
 // against the actual curated set in src/flame/cmapPalettes.ts.
@@ -79,6 +81,19 @@ export type ColorConfig  = {
   palette: PaletteName; mode: ColorMode;
   gradientOffset: number; gradientScale: number;
   contrast: number; brightness: number; gamma: number;
+  // Whole-image colour trim applied in GradePass, so it works for both renderers
+  // and never restarts flame accumulation. Optional and absent by default: absent
+  // = neutral (0° / 1.0), and existing presets keep their hashes.
+  hueShift?: number;     // degrees, −180..180
+  saturation?: number;   // 0 = greyscale, 1 = unchanged, 2 = double
+  // Escape-time boundary and orbit shading (fractal.frag). Optional and absent by
+  // default: absent = 0 = off, and the shader then takes its original code path.
+  paletteSpace?: 'linear' | 'display'; // absent = 'linear'; 'display' reads the palette as sRGB (what the swatch shows)
+  paletteWrap?: 'repeat' | 'mirror';  // absent = 'repeat' (fract); 'mirror' is seamless for every palette
+  edgeWidth?: number;     // 0..8  boundary line half-width, in 1/1080ths of the image height
+  halo?: number;          // 0..2  brightness lift hugging the boundary
+  stripeDensity?: number; // 0..24 field-line frequency (stripe average); 0 = off
+  stripeAmount?: number;  // 0..1  strength of the field-line shading
 };
 export type EffectsConfig = {
   warp: number; warpFreq: number;
@@ -87,7 +102,7 @@ export type EffectsConfig = {
 };
 export type AnimationConfig = { enabled: boolean; speed: number; drift: number };
 export type QualityConfig   = { exportSsaa: number };
-export type ExportConfig    = { width: number; height: number; format: 'png' | 'webp'; timeSample: number };
+export type ExportConfig    = { width: number; height: number; format: 'png' | 'jpeg'; timeSample: number };
 
 export type FractalPreset = {
   version: number;

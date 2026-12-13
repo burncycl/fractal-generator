@@ -60,10 +60,11 @@ describe('buildFilename sidecar stem match (Phase 9 / B-R8)', () => {
     expect(png.replace(/\.png$/, '')).toBe(json.replace(/\.json$/, ''));
   });
 
-  it('webp stem and json stem are identical', () => {
-    const webp = buildFilename(DEFAULT_PRESET, 'webp', DATE);
+  it('jpeg stem and json stem are identical', () => {
+    const jpeg = buildFilename(DEFAULT_PRESET, 'jpeg', DATE);
     const json = buildFilename(DEFAULT_PRESET, 'json', DATE);
-    expect(webp.replace(/\.webp$/, '')).toBe(json.replace(/\.json$/, ''));
+    expect(jpeg).toMatch(/\.jpg$/);
+    expect(jpeg.replace(/\.jpg$/, '')).toBe(json.replace(/\.json$/, ''));
   });
 });
 
@@ -128,9 +129,9 @@ describe('G-FILENAME — exact format (Phase 8)', () => {
     expect(parts.at(-2)).toMatch(/^\d{4}-\d{2}-\d{2}$/); // date
   });
 
-  it('webp extension: format still no fractal- prefix', () => {
-    const result = buildFilename(flamePreset, 'webp', DATE);
-    expect(result).toMatch(/\.webp$/);
+  it('jpeg format: .jpg extension, still no fractal- prefix', () => {
+    const result = buildFilename(flamePreset, 'jpeg', DATE);
+    expect(result).toMatch(/^[^_]+_\d{4}-\d{2}-\d{2}_\d+\.jpg$/);
     expect(result).not.toMatch(/^fractal-/);
   });
 });

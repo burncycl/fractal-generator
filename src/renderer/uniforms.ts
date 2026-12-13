@@ -57,6 +57,13 @@ export function presetToUniforms(
     uPalD:            pal.d,
     uGradientOffset:  preset.color.gradientOffset,
     uGradientScale:   preset.color.gradientScale,
+    // Optional boundary / field-line shading — absent = 0 = off (see coloring.glsl).
+    uPaletteDisplay:  preset.color.paletteSpace === 'display' ? 1 : 0,
+    uPaletteMirror:   preset.color.paletteWrap === 'mirror' ? 1 : 0,
+    uEdgeWidth:       preset.color.edgeWidth ?? 0,
+    uHalo:            preset.color.halo ?? 0,
+    uStripeDensity:   preset.color.stripeDensity ?? 0,
+    uStripeAmount:    preset.color.stripeAmount ?? 0,
 
     // Animation / effects uniforms (Phase 7)
     uTime:            overrides?.simTime ?? 0,
@@ -70,6 +77,8 @@ export function presetToUniforms(
     uBrightness:      preset.color.brightness,
     uTonemap:         TONEMAP_INT[preset.effects.tonemap],
     uGamma:           preset.color.gamma,
+    uHueShift:        ((preset.color.hueShift ?? 0) * Math.PI) / 180,   // radians
+    uSaturation:      preset.color.saturation ?? 1,
     uVignette:        preset.effects.vignette,
     uGrain:           preset.effects.grain,
     uSeed:            preset.seed,

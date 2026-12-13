@@ -83,6 +83,45 @@ describe('loadPreset — Class C (coerce orbitTrap)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// (c2b) Class C — retired export.format 'webp' → 'png' (inside migrate, before parse)
+// ---------------------------------------------------------------------------
+describe('loadPreset — Class C (coerce legacy webp export format)', () => {
+  const legacy = (): unknown => ({
+    ...DEFAULT_PRESET,
+    export: { ...DEFAULT_PRESET.export, format: 'webp' },
+  });
+
+  it('loads a legacy format: "webp" preset with format "png"', () => {
+    const result = loadPreset(legacy());
+    expect(result.export.format).toBe('png');
+  });
+
+  it('does not throw ZodError, and keeps the other export fields', () => {
+    const raw = { ...DEFAULT_PRESET, export: { width: 1280, height: 720, format: 'webp', timeSample: 2.5 } };
+    expect(() => loadPreset(raw)).not.toThrow();
+    expect(loadPreset(raw).export).toEqual({ width: 1280, height: 720, format: 'png', timeSample: 2.5 });
+  });
+
+  it('does not mutate the raw input', () => {
+    const raw = legacy() as { export: { format: string } };
+    loadPreset(raw);
+    expect(raw.export.format).toBe('webp');
+  });
+
+  it('accepts jpeg and still rejects an unknown export format', () => {
+    const jpeg = { ...DEFAULT_PRESET, export: { ...DEFAULT_PRESET.export, format: 'jpeg' } };
+    expect(loadPreset(jpeg).export.format).toBe('jpeg');
+    const bogus = { ...DEFAULT_PRESET, export: { ...DEFAULT_PRESET.export, format: 'gif' } };
+    expect(() => loadPreset(bogus)).toThrow(ZodError);
+  });
+
+  it('the schema itself no longer accepts webp (coercion happens in migrate)', () => {
+    const raw = { ...DEFAULT_PRESET, export: { ...DEFAULT_PRESET.export, format: 'webp' } };
+    expect(PresetSchema.safeParse(raw).success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // (c3) Unknown-field strip-always
 // ---------------------------------------------------------------------------
 describe('loadPreset — strip unknown fields', () => {
@@ -175,7 +214,13 @@ describe('buildFilename', () => {
 
   it('replaces unsafe characters with hyphens', () => {
     const p = { ...DEFAULT_PRESET, name: 'Hello World! @2024' };
-    expect(buildFilename(p, 'webp', TEST_DATE)).not.toMatch(/[ !@]/);
+    expect(buildFilename(p, 'jpeg', TEST_DATE)).not.toMatch(/[ !@]/);
+  });
+
+  it('writes a jpeg export with the .jpg extension', () => {
+    const result = buildFilename(DEFAULT_PRESET, 'jpeg', TEST_DATE);
+    expect(result).toMatch(/^[^_]+_\d{4}-\d{2}-\d{2}_\d+\.jpg$/);
+    expect(result).not.toMatch(/\.jpeg$/);
   });
 });
 
@@ -365,5 +410,11 @@ describe('migrate', () => {
     const raw = { color: { mode: 'orbitTrap' } };
     const result = migrate(raw);
     expect(result.color.mode).toBe('smoothIter');
+  });
+
+  it('coerces the legacy webp export format on raw input before parse', () => {
+    const result = migrate({ export: { format: 'webp' } });
+    expect(result.export.format).toBe('png');
+    expect(result.export.width).toBe(DEFAULT_PRESET.export.width);
   });
 });

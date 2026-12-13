@@ -8,7 +8,6 @@ export type RendererCapabilities = {
   maxRenderbufferSize: number;
   colorTargetPrecision: 'rgba32f' | 'rgba16f' | 'rgba8';
   supportsFloatLinearFiltering: boolean;
-  supportsWebPEncode: boolean;
   supportsHighResExport: boolean;
 };
 
@@ -16,7 +15,7 @@ export type ExportOptions = {
   width: number;
   height: number;
   ssaa: number;
-  format: 'png' | 'webp';
+  format: 'png' | 'jpeg';
   timeSample: number;
 };
 
@@ -26,6 +25,23 @@ export type ImageBuffer = {
   data: Uint8ClampedArray;
 };
 
+/**
+ * How far the interactive image is from finished. Deliberately coarse: a phase
+ * and a 0..1 fraction, never sample counts or targets (those stay
+ * renderer-private — see the Layer ownership contract in the flame spec).
+ *
+ * - `converging`: the image is still visibly forming (flame accumulation is
+ *   below its base sample target).
+ * - `refining`: the base target is reached; idle frames are sharpening it.
+ * - `done`: nothing left to do. Escape-time fractals are always `done` — they
+ *   complete within the frame that draws them.
+ */
+export type RenderProgress = {
+  phase: 'converging' | 'refining' | 'done';
+  /** Completion of the current phase, clamped to [0, 1]; 1 when `done`. */
+  fraction: number;
+};
+
 export interface Renderer {
   readonly backend: 'webgl2' | 'webgpu';
   /** Allocate GPU resources, compile programs, size targets. Does NOT acquire the
@@ -33,6 +49,9 @@ export interface Renderer {
   init(): Promise<void>;
   resize(width: number, height: number): void;
   renderFrame(preset: FractalPreset, runtime: RuntimeState): void;
+  /** Read-only progress of the most recent `renderFrame`. A pure query: it never
+   *  advances, resets or otherwise changes the render. */
+  getRenderProgress(): RenderProgress;
   renderToBuffer(preset: FractalPreset, options: ExportOptions): Promise<ImageBuffer>;
   getCapabilities(): RendererCapabilities;
   dispose(): void;

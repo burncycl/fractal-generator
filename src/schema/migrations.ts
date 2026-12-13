@@ -3,7 +3,8 @@ import { DEFAULT_PRESET } from '../app/preset.js';
 import type { FractalPreset } from '../app/preset.js';
 
 // migrate() — operates on RAW input (unknown shape), BEFORE PresetSchema.parse.
-// 1. Coerces deprecated enum values (Class C): orbitTrap → smoothIter.
+// 1. Coerces deprecated enum values (Class C): orbitTrap → smoothIter,
+//    export.format 'webp' → 'png'.
 // 2. Deep-merges raw fields over DEFAULT_PRESET so missing fields get defaults (Class B).
 // 3. Stamps version = CURRENT_VERSION.
 export function migrate(raw: unknown): FractalPreset {
@@ -39,10 +40,15 @@ export function migrate(raw: unknown): FractalPreset {
     typeof obj['quality'] === 'object' && obj['quality'] !== null
       ? (obj['quality'] as Record<string, unknown>)
       : {};
+  // Class C — coerce the retired 'webp' export format before parse (version-independent).
+  // WebP export was replaced by JPEG; PNG is the lossless stand-in for old presets.
   const exportRaw: Record<string, unknown> =
     typeof obj['export'] === 'object' && obj['export'] !== null
-      ? (obj['export'] as Record<string, unknown>)
+      ? { ...(obj['export'] as Record<string, unknown>) }
       : {};
+  if (exportRaw['format'] === 'webp') {
+    exportRaw['format'] = 'png';
+  }
 
   // v2→v3: preserve renderer when present; default to 'shader-fractal'.
   // Never fabricate a flame block for non-flame presets.
