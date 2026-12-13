@@ -1,7 +1,7 @@
 # Architecture
 
 This document describes how the fractal background generator is structured. For how to
-run it, see `README.md`; for agent working conventions, see `CLAUDE.md`.
+run it, see `README.md`; for agent working conventions, see `AGENTS.md`.
 
 ## Overview
 
