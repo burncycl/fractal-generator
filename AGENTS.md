@@ -177,5 +177,7 @@ behavior; decision tags like `AD-10`, `G4`, `B3`, `#8` in code comments refer to
 
 ## Git
 
+- This repository is mirrored to a public GitHub repository. Keep `main` in step on both, and never
+  commit `toprod/`, secrets or internal hostnames: every commit becomes public.
 - Branch off `main` before committing; commit/push only when asked.
 - Don't commit `dist/`, `test-results/`, or Playwright artifacts.
