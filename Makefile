@@ -2,7 +2,7 @@
 # package.json remains the single source of truth — every target just delegates to npm.
 # Run `make help` to list targets.
 
-.PHONY: help setup dev build preview test test-unit test-golden watch clean
+.PHONY: help setup dev build preview deploy test test-unit test-golden watch clean
 
 help:             ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -21,6 +21,10 @@ build:            ## Type-check (tsc --noEmit) + production build to dist/
 
 preview: build    ## Build, then serve the production bundle locally
 	npm run preview
+
+deploy: build     ## Build, then restart the live site so it serves the new build (asks for sudo)
+	sudo systemctl restart fractal-generator
+	@systemctl is-active fractal-generator
 
 test:             ## Full gate: unit tests + golden-image tests
 	npm run test
